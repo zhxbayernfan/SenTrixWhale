@@ -354,7 +354,6 @@ async function eventsInRange(from, to, scope) {
 const SYN = {
     词云: ['词云', '文字云', '标签云'],
     生信: ['生信', '生物信息'],
-    海报: ['海报', '标牌', '展板'],
     合影: ['合影', '合照', '同框'],
 };
 const GENERIC = ['海报', '照片', '图片', '那个', '东西', '地方', '上面'];
@@ -870,6 +869,7 @@ async function think(userText, who) {
         + '\n\n【别替人认领】'
         + '\n· 证据里只写了"左边的男士""穿蓝衣服的人"这种，没写名字的 → 不许推断成"是你哥""是你弟弟"。'
         + '\n· 证据里**没有**"画面里的人"这一行，说明这张照片没标注过：问"是不是你哥"就答"照片里没写是谁，我认不出"，不许拿家里人对号。'
+        + '\n· 描述里的英文单词（BIOTECHNOLOGY、ALLIANZ ARENA 这种）照抄原文，不要翻译成中文。'
         + '\n· 但**要把看到的样子说出来**：几个人、穿什么、在做什么，这些是画面里真有的。'
         + '\n  正确说法："照片里是两个人，左边戴眼镜穿黑色 T 恤，右边穿蓝色运动衫；但他们是谁我没存过，认不出。"'
         + '\n  只说一句"我认不出"就完了，等于什么都没答。'
@@ -1086,6 +1086,7 @@ function personLabel(name, viewer) {
     const n = String(name || '').trim();
     if (!n) return n;
     // 称谓随说话人变：妹夫对 zyn 是"你男朋友"，对自己才是"你"。
+    if (/待确认人物簇/.test(n)) return '（一个还没认出来的人）';
     if (viewer && n === viewer) return '你本人';
     if (n === '妹夫' && viewer === 'zyn') return '你男朋友';
     const m = familyMembers().find((x) => x.name === n || (x.aliases || []).includes(n));
