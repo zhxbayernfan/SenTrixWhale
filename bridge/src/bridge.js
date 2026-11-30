@@ -560,7 +560,10 @@ async function shwSearch(query, who) {
                     }
                 } catch (e) { /* 接口不可用就用标注表 */ }
             }
-            if (!ppl) ppl = peopleOf(it.file);
+            // 人工标注和 SHW 人脸取并集：SHW 认不出的（妹夫那张脸淡），人工标注补上
+            const _mapPpl = peopleOf(it.file);
+            if (_mapPpl && _mapPpl.length) ppl = [...new Set([...(ppl || []), ..._mapPpl])];
+            else if (!ppl) ppl = _mapPpl;
             if (ppl && ppl.length) {
                 ppl = [...new Set(ppl)].sort((a, b) => (a === _viewer ? -1 : 0) - (b === _viewer ? -1 : 0));
                 it.people = ppl.map((p) => personLabel(p, _viewer));
@@ -690,7 +693,10 @@ async function think(userText, who) {
     // 而不是同一天哥哥在深圳拍的那张。
     try {
         const _me = memberByQq(String(who));
-        if (_me && hits && Array.isArray(hits.items) && hits.items.length > 1) {
+        // 问句里有明确主题词（"词云""海报"）时，别按"有人的优先"重排——
+        // 那会把没人脸的标牌/风景挤下去（1130 实测：问海报的城市，被柯南海报顶掉）
+        const _hasTopic = keyTerms(userText).length > 1;
+        if (_me && !_hasTopic && hits && Array.isArray(hits.items) && hits.items.length > 1) {
             const _rank = (x) => (Array.isArray(x.people) && x.people.some((p) => String(p).startsWith(_me.name)) ? 0 : 1);
             // 本人优先，其次按拍摄时间倒序：问"4 月底"时先给 4/30 那张，
             // 而不是同一个人 4/12 的。
@@ -881,7 +887,9 @@ async function think(userText, who) {
         + `\n\n【身份速查】现在是 ${_whoName}（${who}）在跟你说话。`
         + (_famLine ? `\n· 家里的人：${_famLine}。` : '')
         + '\n· 证据里写「路人N」的是不认识的人：不提关系、不编故事，问是谁就说认不出。'
-        + '\n· 照片里如果是正在说话的人本人，说"你"，不要用名字；如果是她的伴侣，说"你男朋友/你老公"，不要用"妹夫"这种第三人称。'
+        + '\n· 照片里如果是正在说话的人本人，说"你"，不要用名字。'
+        + '\n· "你男朋友/你老公"只能对那个人的伴侣说：zyn 问就是"你男朋友"，别人（比如她堂哥）问就是"zyn 的男朋友/妹夫"。'
+        + '\n  别把"你"乱安——对堂哥说"你男朋友"，等于说他有男朋友。'
         + (_meRole
             ? `\n· 他自己是家里的${_meRole}。问"我是谁"→"你是${_whoName}，家里的${_meRole}"；问"我X是谁"按上面的关系答。`
               + `\n· 问的亲属在【身份速查】名单里对得上（妹问"我哥"→堂哥 zhx）就正常答；`
