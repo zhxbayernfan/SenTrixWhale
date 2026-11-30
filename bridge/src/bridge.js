@@ -561,6 +561,8 @@ async function shwSearch(query, who) {
                 } catch (e) { /* 接口不可用就用标注表 */ }
             }
             if (!ppl) ppl = peopleOf(it.file);
+            // [拍摄者] 1126 定的规则：画面里有 zyn 或妹夫 = 他俩拍的，其余默认 zhx 拍的
+            it.shotBy = /zyn|妹夫/.test((ppl || []).join(' ')) ? 'zyn' : 'zhx';
             if (ppl && ppl.length) {
                 ppl = [...new Set(ppl)].sort((a, b) => (a === _viewer ? -1 : 0) - (b === _viewer ? -1 : 0));
                 it.people = ppl.map((p) => personLabel(p, _viewer));
@@ -768,7 +770,7 @@ async function think(userText, who) {
         const _brief = (t) => { const v = String(t || ''); return v.slice(0, 46) + (v.length > 46 ? '…' : ''); };
         const descs = (hits.items || []).filter(x => x && x.desc)
             .map(x => !_briefOnly
-                ? `- ${String(x.time || '').slice(0, 10)}\n  ${x.people ? '画面里的人：' + x.people.join('、') + (x.peopleAbsent ? '（照片里没有你）' : '') + '\n  ' : ''}相册（地理位置）：${x.scope || '（没记）'}\n  画面里的地点：${x.place || '（没记）'}\n  画面：${x.desc}${x.objects ? '\n  元素：' + x.objects : ''}`
+                ? `- ${String(x.time || '').slice(0, 10)}\n  ${x.people ? '画面里的人：' + x.people.join('、') + (x.peopleAbsent ? '（照片里没有你）' : '') + '\n  ' : ''}拍摄者：${x.shotBy === 'zyn' ? 'zyn/妹夫' : 'zhx'}  相册（地理位置）：${x.scope || '（没记）'}\n  画面里的地点：${x.place || '（没记）'}\n  画面：${x.desc}${x.objects ? '\n  元素：' + x.objects : ''}`
                 : `- ${String(x.time || '').slice(0, 10)}｜${_brief(x.desc)}${x.people ? '（' + x.people.join('、') + '）' : ''}`).join('\n');
         const album = hits.scope ? `，都在《${hits.scope}》这本相册里` : '';
         // 用户说"这几张/这三张/哪张是"时，指代的是刚才聊过的那几张，不是这次检索到的
@@ -864,6 +866,7 @@ async function think(userText, who) {
         + '\n\n【别替人认领】'
         + '\n· 证据里只写了"左边的男士""穿蓝衣服的人"这种，没写名字的 → 不许推断成"是你哥""是你弟弟"。'
         + '\n· 证据里**没有**"画面里的人"这一行，说明这张照片没标注过：问"是不是你哥"就答"照片里没写是谁，我认不出"，不许拿家里人对号。'
+        + '\n· 问"这张是谁拍的"看证据里的【拍摄者】：写 zyn/妹夫 就是他俩拍的（对 zyn 说"你和你男朋友拍的"，对别人说"zyn 和她男朋友拍的"）；写 zhx 就是你哥拍的（对 zyn 说"你哥拍的"，对 zhx 说"你拍的"）。'
         + '\n· 但**要把看到的样子说出来**：几个人、穿什么、在做什么，这些是画面里真有的。'
         + '\n  正确说法："照片里是两个人，左边戴眼镜穿黑色 T 恤，右边穿蓝色运动衫；但他们是谁我没存过，认不出。"'
         + '\n  只说一句"我认不出"就完了，等于什么都没答。'
@@ -1478,6 +1481,24 @@ async function _handleInner(userText, senderId, dest, imgs) {
     const whoInfo = getWhoNote(currentUserQQ);
     const currentUserName = whoInfo.name;
     const userRole = whoInfo.role;
+    // [谁拍的] 拍摄者按固定规则（见 shwSearch 的 shotBy），直接答，不交给模型——
+    // 4B 会把"你哥拍的"说成"是 zhx 拍的"、把 zyn 的男朋友说成"你男朋友"
+    if (/谁拍的|是谁拍的|哪个拍的/.test(userText)) {
+        try {
+            const _hits = await shwSearch(userText, senderId);
+            const _it = _hits && _hits.items && _hits.items[0];
+            if (_it && _it.shotBy) {
+                const _meName = memberByQq(String(senderId))?.name;
+                let _by;
+                if (_it.shotBy === 'zyn') _by = _meName === 'zyn' ? '你和你男朋友' : 'zyn 和她男朋友';
+                else _by = _meName === 'zhx' ? '你' : '你哥';
+                const _reply = `那张是${_by}拍的。`;
+                chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _reply });
+                await replyTo(dest, _reply, userText);
+                return;
+            }
+        } catch (e) { /* 检索失败就走模型 */ }
+    }
     // 处理照片计数查询
     if (userText.includes('几张') || userText.includes('多少张') || userText.includes('照片数量')) {
         // [条件计数] "25年4月30日在杭州拍了几张"原来直接命中这里，回的是全库 52 张。
