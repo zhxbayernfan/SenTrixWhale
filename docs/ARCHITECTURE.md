@@ -8,20 +8,18 @@ QQ(NapCat) → bridge(对话/护栏/质检) → api(SHW适配器) → SHW 2.0(�
 ```
 
 ## 模块职责
-| 模块 | 职责 | 负责人 |
-|---|---|---|
-| `bridge/` | QQ对话入口/护栏/记忆质检/DS调用 | CEA |
-| `api/` | SHW检索API适配器/契约封装/多通道路由 | CEA → 224-12 |
-| `media/` | 照片/视频入库管线(caption→索引→SHW import) | CEA → 224-12 |
-| `demo/` | 检索演示服务(7738端口) | CEA |
-| `scripts/` | 部署/start.sh/stop.sh/healthcheck.sh | 224-13 |
-| `monitoring/` | 日志轮转/指标采集/告警规则 | 224-13 |
-| `tests/` | 契约测试/端到端测试/回归测试 | 224-13 |
-| `docs/` | API文档/运维手册/部署指南 | CEA + 224-13 |
-| `storage/` | 本地记忆缓存/索引快照 | 224-12 |
-| `plugins/` | 插件架构预留(桌宠/B站搭子) | TBD |
-| `cli/` | 命令行工具(记忆管理/质检运行) | TBD |
-| `config/` | 多环境配置模板/密钥管理 | CEA |
+| 模块 | 职责 |
+|---|---|
+| `bridge/` | QQ 对话入口：收消息、检索、护栏、发送；角色卡在 `bridge/roles/` |
+| `api/` | SHW 适配器（`shw_client.js`）：检索、取描述、取原图 |
+| `media/` | 照片入库管线：`album_resolver` 归相册、`shw_ingest` 补 EXIF 入 SHW、`local_index` 本地索引 |
+| `data/` | 人工标注与素材：`people_map.json`、`photo_notes.json`、`testframes_v2/` |
+| `docs/` | 架构 / 相册规则 / 部署 / 运维 |
+| `scripts/` | 启动、健康检查、批量导入 testframe |
+| `monitoring/` | 日志轮转 |
+
+> 历史文档里提到的 `demo/`、`tests/`、`storage/`、`plugins/`、`cli/` 目录当前不存在，
+> 那些是 CEA / 224 分工时期的规划，已不在本仓库。
 
 ## 数据流
 1. **对话流**: 用户QQ消息 → bridge解析 → DS生成回答(附SHW检索证据) → 返回QQ

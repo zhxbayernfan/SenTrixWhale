@@ -137,10 +137,27 @@ const VIBES = [
     ['comfort', /累|难受|不开心|烦|辛苦|熬夜|难过|心疼/, ['抱紧你', '贴贴', '多喝水']],
     // 被夸
     ['praise', /厉害|棒|强|好看|可爱|夸|牛|优秀|聪明/, ['被夸了…', '比心心', '好耶', '哇！好强']],
+    // 道歉（用户说"我错了/对不起"）
+    ['sorry', /对不起|我错了|抱歉|不好意思|是我不对/, ['冬装 · 对不起 缩成团', '冬装 · 对不起 泪眼合十', '冬装 · 委屈 捧脸']],
     // 玩笑
     ['playful', /哈哈|笑死|逗|好玩|有趣|离谱|扯/, ['酷不酷', '嘿嘿', '这题我会', '没忍住']],
     // 忙/处理中
     ['busy', /稍等|马上|处理中|忙着|正在|等等/, ['加班中…', '潜水中', '在线办公', '让我想想']],
+    // 越权/装傻：用户越界提要求时，"你在说什么我听不懂"那张脸
+    ['dumb', /听不懂|没听懂|不知道你在说|这个我不能说|帮不上|不归我管|越权/, ['别惹我', '晕了晕了', '脑子烧了', '冬装 · 惊讶 瞪大眼', '冬装 · 生气 气到冒烟', '冬装 · 晕眩 转圈圈']],
+    // ---- MBTI 人设组：按她回答的内容气质挑 ----
+    // 技术/分析/推理
+    ['mbti_think', /分析|技术|原理|为什么|原因|排查|算|统计|数据|代码|模型/, ['INTJ 沙盘军师', 'INTP 实验室研究员', 'ISTP 修理工鲸']],
+    // 规划/执行/清单
+    ['mbti_exec', /计划|安排|清单|任务|步骤|进度|完成|打卡|整理/, ['ENTJ 鲸群指挥官', 'ESTJ 审批局长', 'ISTJ 日更打卡员']],
+    // 安慰/照顾
+    ['mbti_care', /别担心|没事|我陪你|抱抱|照顾|辛苦|休息|早点睡/, ['ENFJ 守护骑士', 'ISFJ 小护士鲸']],
+    // 创意/想象
+    ['mbti_create', /想象|创意|设计|画|颜色|故事|梦|灵感/, ['ENFP 背包冒险家', 'ISFP 调色板小画家', 'ESFP 深海气氛组']],
+    // 热闹/嘴贫
+    ['mbti_social', /哈哈|逗|抬杠|热闹|party|聚会|冲|走起/, ['ENTP 讲台抬杠大师', 'ESTP 冲浪运动员', 'ESFJ 送蛋糕的贴心鲸']],
+    // 发呆/安静
+    ['mbti_quiet', /安静|发呆|慢慢|想了想|沉默|发呆|嗯…/, ['INFJ 绿袍贤者', 'INFP 发呆小鲸']],
 ];
 
 // 控制发不发的概率：不是每次情绪都配图，配多了就成了表情包轰炸
@@ -150,14 +167,24 @@ const STICKER_OFF = process.env.STW_STICKER === '0';   // 测试时关掉，保�
 function matchSticker(replyText, userInput) {
     if (STICKER_OFF) return null;
     const text = String(replyText || '') + ' ' + String(userInput || '');
-    for (const [, re, names] of VIBES) {
+    // 强语义场景 100% 发（打招呼/告别/被夸/安慰/道歉/越权装傻），
+    // 其他场景保持 RATE 随机——1203 用户定的分层策略
+    const STRONG = new Set(['greet', 'bye', 'comfort', 'praise', 'sorry', 'dumb']);
+    for (const [k, re, names] of VIBES) {
         if (!re.test(text)) continue;
-        if (Math.random() > STICKER_RATE) return null;
+        const rate = STRONG.has(k) ? 1 : STICKER_RATE;
+        if (Math.random() > rate) return null;
         const pick = names[Math.floor(Math.random() * names.length)];
         const r = resolveSticker(pick);
         return r.fp || null;
     }
-    return null;
+    // 没有强语境也发：聊天里本来就有一半时候是"顺手丢个表情"，
+    // 只在有 VIBES 才发会导致 40 轮里只出 1 个表情（1203 用户实测）
+    if (Math.random() > STICKER_RATE * 0.55) return null;
+    const all = Object.keys(STICKER_FILES);
+    if (!all.length) return null;
+    const f = STICKER_FILES[all[Math.floor(Math.random() * all.length)]];
+    return require('path').join(STICKER_DIR, f);
 }
 
 // 每轮限流（防止刷屏）

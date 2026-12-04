@@ -125,78 +125,10 @@ async function savePhoto(imageUrl, locationInfo, description) {
 
 // ---------- 照片检索功能 ----------
 // 根据关键词检索照片（时间、地点、描述）
-async function searchPhotos(query) {
-    try {
-        const exifPath = path.join(ROOT, 'media', 'exif', 'Exif_MetaData.json');
-        if (!fs.existsSync(exifPath)) {
-            return { success: false, error: 'EXIF数据不存在' };
-        }
-        
-        const exifData = JSON.parse(fs.readFileSync(exifPath, 'utf8'));
-        const queryLower = query.toLowerCase();
-        
-        // 匹配逻辑：
-        // 1. 地点匹配
-        // 2. 时间匹配（年份、月份）
-        // 3. 帧ID匹配
-        
-        const results = [];
-        for (const [frameId, info] of Object.entries(exifData)) {
-            let match = false;
-            let matchType = '';
-            
-            // 地点匹配
-            const city = getCityFromCoords(info.latitude, info.longitude);
-            if (city && query.includes(city)) {
-                match = true;
-                matchType = '地点';
-            }
-            
-            // 时间匹配
-            if (info.time) {
-                const year = info.time.split('-')[0];
-                const month = info.time.split('-')[1];
-                if (query.includes(year) || query.includes(month)) {
-                    match = true;
-                    matchType = matchType ? matchType + '+时间' : '时间';
-                }
-            }
-            
-            if (match) {
-                results.push({
-                    frameId,
-                    time: info.time,
-                    city,
-                    lat: info.latitude,
-                    lon: info.longitude,
-                    matchType
-                });
-            }
-        }
-        
-        return {
-            success: true,
-            count: results.length,
-            photos: results.slice(0, 10) // 最多返回10张
-        };
-    } catch (e) {
-        console.error('[Photo Search] 错误:', e.message);
-        return { success: false, error: e.message };
-    }
-}
 
 // 根据坐标获取城市名（使用精确城市范围）
-function getCityFromCoords(lat, lon) {
-    for (const [city, range] of Object.entries(cityRanges)) {
-        if (range.lat_min <= lat <= range.lat_max && 
-            range.lon_min <= lon <= range.lon_max) {
-            return city;
-        }
-    }
-    return null;
-}
 
-module.exports = { savePhoto, randomCoord, checkFixedLocation, searchPhotos, fixedLocations, cityRanges };
+module.exports = { savePhoto, randomCoord, checkFixedLocation, fixedLocations, cityRanges };
 
 
 // ---------- 删除同步功能（问题1修复） ----------
@@ -239,26 +171,5 @@ async function deletePhoto(photoId) {
 // 更新module.exports
 
 // ---------- 实时照片计数 ----------
-async function countPhotos() {
-    try {
-        const photoDir = path.join(ROOT, 'media', 'photos');
-        if (!fs.existsSync(photoDir)) {
-            return { total: 0, new: 0, frames: 0 };
-        }
-        
-        const allFiles = fs.readdirSync(photoDir);
-        const newPhotos = allFiles.filter(f => f.startsWith('photo_') && f.endsWith('.jpg'));
-        const framePhotos = allFiles.filter(f => f.startsWith('frame') && f.endsWith('.jpg'));
-        
-        return {
-            total: newPhotos.length + framePhotos.length,
-            new: newPhotos.length,
-            frames: framePhotos.length
-        };
-    } catch (e) {
-        console.error('[Photo Count] 错误:', e.message);
-        return { total: 0, new: 0, frames: 0 };
-    }
-}
 
 // 更新module.exports
