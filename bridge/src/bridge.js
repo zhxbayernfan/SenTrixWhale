@@ -1210,7 +1210,9 @@ async function think(userText, who) {
         }
     } catch {}
 
-    const _bodyStr = JSON.stringify({ model: cfg.ds.model, max_tokens: 2048, thinking: { type: 'disabled' }, reasoning: false, messages: [
+    const _t0 = Date.now();
+    const _m = activeModel();
+    const _bodyStr = JSON.stringify({ model: _m.model, max_tokens: 2048, thinking: { type: 'disabled' }, reasoning: false, messages: [
             { role: 'user', content: sys + '\n\n---\n\n' + userText },
         ] });
     log('[DBG] bodyLen:'+_bodyStr.length+' sysLen:'+sys.length);
@@ -1222,7 +1224,7 @@ async function think(userText, who) {
     }));
     
     const _fetchBody = JSON.stringify({ 
-        model: cfg.ds.model, 
+        model: _m.model, 
         max_tokens: 2048,
         temperature: 0.3,
         repetition_penalty: 1.15,   // 默认 1.0 = 不惩罚，模型会字面复述上文
@@ -1237,8 +1239,6 @@ async function think(userText, who) {
     });
     try{require('fs').writeFileSync('/tmp/actual_fetch_body.json', _fetchBody)}catch(e){}
     log('[FETCH] bodyLen:'+_fetchBody.length+' histLen:'+getHistory(who).length+' histJSON:'+JSON.stringify(getHistory(who)).slice(0,200));
-    const _t0 = Date.now();
-    const _m = activeModel();
     log('[think] 准备调用模型: ' + _m.provider + ' ' + _m.baseUrl + ' model=' + _m.model);
     // 本地 llama 必须带 chat_template_kwargs（否则思考挤占 content）；云端不加
     const _body = _m.provider === 'local'
