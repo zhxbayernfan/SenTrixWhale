@@ -113,14 +113,69 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 
 function loadDaily() {
     try { daily = JSON.parse(fs.readFileSync(DAILY, 'utf8')); } catch (e) { log('[告警] daily读取失败: ' + e.message); }
-    if (daily && 'costYuan' in daily) delete daily.costYuan;   // 旧版留下的假账，本地模型不该有钱
+    if (!daily) daily = { date: today(), calls: 0, cloudCalls: 0, cachedIn: 0, plainIn: 0, out: 0, costYuan: 0 };
     if (daily.date !== today()) {
-        if (daily.date) log(`[用量] ${daily.date} 调用${daily.calls}次 入${(daily.cachedIn || 0) + (daily.plainIn || 0)} 出${daily.out || 0}`);
-        daily = { date: today(), calls: 0, cachedIn: 0, plainIn: 0, out: 0 };
+        // 跨日重置前先把当天账落进运行日志（[账单] 行是日结权威源，daily 丢了能靠它重建）
+        if (daily.date) log(`[账单${daily.date.slice(5,7)}${daily.date.slice(8,10)}] ${daily.date} 调用${daily.calls || 0}次 云端${daily.cloudCalls || 0}次 缓存${daily.cachedIn || 0} 入${(daily.cachedIn || 0) + (daily.plainIn || 0)} 出${daily.out || 0} 花费${(daily.costYuan || 0).toFixed(4)}元`);
+        daily = { date: today(), calls: 0, cloudCalls: 0, cachedIn: 0, plainIn: 0, out: 0, costYuan: 0 };
         saveDaily();
     }
 }
 function saveDaily() { fs.writeFileSync(DAILY, JSON.stringify(daily)); }
+
+// ---------- 模型调用计费（照家人鲸 261205 参考实现的结构） ----------
+// 明细分 state/usage.jsonl，一行一条 append；汇总进 daily.json，跨日重置前落【账单】日志。
+// 本地模型 0 元但记次数；云端按 token 计价，缓存命中/未命中分开算（价差 50 倍）。
+const USAGE_LOG = path.join(ROOT, 'state', 'usage.jsonl');
+function _isPeak() { return ((cfg.price && cfg.price.peakHours) || []).includes(new Date().getHours()); }
+function _costOf(u) {
+    const p = _isPeak() ? 'peak' : 'idle';
+    const pr = (cfg.price || {});
+    const hit = u.prompt_cache_hit_tokens || 0;
+    const miss = u.prompt_cache_miss_tokens || u.prompt_tokens || 0;
+    const out = u.completion_tokens || 0;
+    return (hit * ((pr.cachedInputPerM || {})[p] || 0)
+        + miss * ((pr.inputPerM || {})[p] || 0)
+        + out * ((pr.outputPerM || {})[p] || 0)) / 1e6;
+}
+function recordUsage(o) {
+    let cost = 0;
+    const u = o.usage || {};
+    if (o.ok && o.provider === 'deepseek') {
+        cost = _costOf(u);
+        daily.calls += 1; daily.cloudCalls = (daily.cloudCalls || 0) + 1;
+        daily.cachedIn += u.prompt_cache_hit_tokens || 0;
+        daily.plainIn += u.prompt_cache_miss_tokens || u.prompt_tokens || 0;
+        daily.out += u.completion_tokens || 0;
+        daily.costYuan = (daily.costYuan || 0) + cost;
+        saveDaily();
+    } else if (o.ok) {
+        daily.calls += 1;   // 本地：0 元，记次数
+        daily.cachedIn += u.prompt_cache_hit_tokens || 0;
+        daily.plainIn += u.prompt_cache_miss_tokens || u.prompt_tokens || 0;
+        daily.out += u.completion_tokens || 0;
+        saveDaily();
+    }
+    try {
+        fs.appendFileSync(USAGE_LOG, JSON.stringify({
+            ts: new Date().toISOString(), model: o.model || '', provider: o.provider || '',
+            who: String(o.who || ''), scene: o.scene || '', conv: o.conv || daily.calls,
+            prompt_tokens: u.prompt_tokens || 0,
+            prompt_cache_hit_tokens: u.prompt_cache_hit_tokens || 0,
+            prompt_cache_miss_tokens: u.prompt_cache_miss_tokens || 0,
+            completion_tokens: u.completion_tokens || 0,
+            unit_price: _isPeak() ? 'peak' : 'idle', cost: Number(cost.toFixed(6)),
+            latency_ms: o.latencyMs || 0, ok: !!o.ok, error: o.error || '',
+        }) + '\n');
+    } catch (e) { log('[计费] usage.jsonl 写入失败: ' + e.message); }
+    return cost;
+}
+// 双护栏：金额与次数各自判（防单项绕过）
+function overLimit() {
+    const g = cfg.guard || {};
+    return ((daily.costYuan || 0) >= (g.dailyLimitYuan || Infinity))
+        || (daily.calls >= (g.maxCallsPerDay || Infinity));
+}
 
 // （费用护栏已移除：本地模型不按次、不按元计费，理由见上方。）
 
@@ -209,6 +264,17 @@ function familyChatSummary() {
 // ---------- 质检桩: 记忆写入时自动生成抽查QA(阶段1: 写入, 评测run阶段3) ----------
 function genCheckQA(key, value) {
     return { q: `你还记得关于"${key}"的事吗?`, a: value, key, ts: new Date().toISOString() };
+}
+
+// ---------- 模型选择（全局一个开关：config.model 指向 config.models 里的某个） ----------
+function _models() { return (cfg && cfg.models) || {}; }
+function localModel() {
+    const m = _models()['local-4b'];
+    return m || { provider: 'local', baseUrl: cfg.ds.baseUrl, apiKey: cfg.ds.apiKey, model: cfg.ds.model };
+}
+function activeModel() {
+    const name = (cfg && cfg.model) || 'local-4b';
+    return _models()[name] || localModel();
 }
 
 // ---------- SHW检索桩(阶段1主功能): 对接SHW检索API, 拿回记忆证据 ----------
@@ -1047,7 +1113,8 @@ async function think(userText, who) {
         + '【参考权重】角色卡 3 / 相册里的证据 5 / 对话历史 2。冲突时以角色卡为准；'
         + '证据和角色卡冲突时，先说事实，再按角色卡的语气讲。\n\n'
         + `现在是 ${_d.getFullYear()}年${_d.getMonth() + 1}月${_d.getDate()}日 ${_hh}:${_mm}。问到几点就按这个答，不知道就说不清楚，不许编。`
-        + '\n\n' + memBlock   // 记忆证据必须拼进来（重写 sys 时漏过，检索白做了）
+        // [缓存] 记忆证据每轮都变，不能拼进 sys——放 sys 会让整个 system 前缀失效。
+        // 现在拼到下面 user 消息里（见 _fetchBody），system 才能真正跨轮命中。
         + '\n\n【说话方式】像老朋友聊天：短、自然、有事说事。不报数字、不甩文件名、不列清单、不说"检索到"。'
         + '\n\n【四类问题，分开对待】'
         + '\n1. 查记忆（"我上次在哪拍的""杭州的照片"）→ 有就说，没有就说"这个我没存到"。'
@@ -1165,17 +1232,23 @@ async function think(userText, who) {
         messages: [
             { role: 'system', content: filterSurrogates(sys) },
             ...cleanHistory,
-            { role: 'user', content: filterSurrogates(userText) },
+            { role: 'user', content: filterSurrogates(memBlock + '\n\n' + userText) },
         ] 
     });
     try{require('fs').writeFileSync('/tmp/actual_fetch_body.json', _fetchBody)}catch(e){}
     log('[FETCH] bodyLen:'+_fetchBody.length+' histLen:'+getHistory(who).length+' histJSON:'+JSON.stringify(getHistory(who)).slice(0,200));
-    log('[think] 准备调用llama: ' + cfg.ds.baseUrl + '/chat/completions');
-    const r = await fetch(cfg.ds.baseUrl + '/chat/completions', {
+    const _t0 = Date.now();
+    const _m = activeModel();
+    log('[think] 准备调用模型: ' + _m.provider + ' ' + _m.baseUrl + ' model=' + _m.model);
+    // 本地 llama 必须带 chat_template_kwargs（否则思考挤占 content）；云端不加
+    const _body = _m.provider === 'local'
+        ? _fetchBody.replace('"messages"', '"chat_template_kwargs":{"enable_thinking":false},"messages"')
+        : _fetchBody;
+    const r = await fetch(_m.baseUrl.replace(/\/$/, '') + '/chat/completions', {
         signal: AbortSignal.timeout(90000), // 模型请求最多 90 秒，避免 event loop 被挂住
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.ds.apiKey },
-        body: _fetchBody.replace('"messages"', '"chat_template_kwargs":{"enable_thinking":false},"messages"'), // [FIX-5]
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + _m.apiKey },
+        body: _body,
     });
     log('[think] llama响应状态: ' + r.status);
     if (!r.ok) {
@@ -1192,11 +1265,8 @@ async function think(userText, who) {
     userText = filterSurrogates(userText);
     const u = j.usage || {};
     lastUsage = u; // [FIX-1]
-    daily.calls += 1;
-    daily.cachedIn += u.prompt_cache_hit_tokens || 0;
-    daily.plainIn += u.prompt_cache_miss_tokens || u.prompt_tokens || 0;
-    daily.out += u.completion_tokens || 0;
-    saveDaily();
+    // 计费唯一入口：本地记次数、云端按 token 记账（不要再手摸 daily）
+    recordUsage({ model: _m.model, provider: _m.provider, who, scene: 'chat', usage: u, latencyMs: Date.now() - _t0, ok: true });
     log(`[对话] 入${u.prompt_tokens || 0}(缓${u.prompt_cache_hit_tokens || 0}) 出${u.completion_tokens || 0} 今日第${daily.calls}次`);
 
     let reply = (m.content || '').trim();
@@ -1244,11 +1314,13 @@ async function describeImage(buf) {
         catch { fsx.copyFileSync(tmp, small); }
         const b64 = fsx.readFileSync(small).toString('base64');
         try { fsx.unlinkSync(tmp); fsx.unlinkSync(small); } catch {}
-        const r = await fetch(String(cfg.ds.baseUrl).replace(/\/$/, '') + '/chat/completions', {
+        // 看图只能用本地（云端 deepseek-chat 不支持视觉），固定走 local-4b
+        const _lm = localModel();
+        const r = await fetch(String(_lm.baseUrl).replace(/\/$/, '') + '/chat/completions', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + _lm.apiKey },
             body: JSON.stringify({
-                model: cfg.ds.model, max_tokens: 420, temperature: 0.6,
+                model: _lm.model, max_tokens: 420, temperature: 0.6,
                 chat_template_kwargs: { enable_thinking: false },
                 messages: [{ role: 'user', content: [
                     { type: 'text', text: '用中文描述这张照片，200 到 300 字。写清楚：画面里有什么、谁在做什么、什么环境、什么气氛。像给家里人讲这张照片那样自然，一段话说完，不要罗列，不要用"这张照片"开头，不要猜时间、地点和姓名。' },
