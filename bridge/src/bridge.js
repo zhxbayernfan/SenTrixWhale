@@ -1846,7 +1846,9 @@ async function _handleInner(userText, senderId, dest, imgs) {
     const currentUserName = whoInfo.name;
     const userRole = whoInfo.role;
     // 处理照片计数查询
-    if (/几张|多少张|照片数量|拍了吗|拍过吗|拍了么|拍过没/.test(userText)) {
+    // "所有X月X日""每年X月X日"也是在要数量，一起走本地索引（1207：这类句式原来被模型接走，说不出数字）
+    if (/几张|多少张|照片数量|拍了吗|拍过吗|拍了么|拍过没/.test(userText)
+        || /所有.{0,6}\d{1,2}月\d{1,2}日/.test(userText) || /每(年|一年).{0,6}\d{1,2}月\d{1,2}日/.test(userText)) {
         // [计数走本地索引] 问"几张"是确定性事实，答案就在文件名和目录里。
         // 走检索会被语义带偏（1201 实测：问"25年4月30日几张"答出 6/3/2 张三个不同数）。
         const _me = memberByQq(String(senderId));
@@ -1864,9 +1866,13 @@ async function _handleInner(userText, senderId, dest, imgs) {
             if (pl && pl.path) _scope = pl.path;
         } catch (e) { /* 解析失败按无条件 */ }
         let _date, _year, _month, _monthDay;
+        // "所有4月30日"直接从原句取月日，别信 timeRangeOf 对"今年"的解析
+        const _allMD = userText.match(/所有.{0,6}?(\d{1,2})月(\d{1,2})日/) || userText.match(/每(?:年|一年).{0,6}?(\d{1,2})月(\d{1,2})日/);
+        if (_allMD) _monthDay = String(_allMD[1]).padStart(2, '0') + '-' + String(_allMD[2]).padStart(2, '0');
         // 用户没写年份（"4月30日"）→ 跨年匹配所有年的这一天（1202 用户指出：该答 6 张不是 1 张）
         const _hasYear = /(\d{4}年|\d{2}年|20\d{2}|19\d{2})/.test(userText);
-        if (_tr) {
+        // _monthDay 一旦确定（"所有X月X日"），就不能再叠 _year/_date（否则又被收窄到某一年）
+        if (_tr && !_monthDay) {
             if (_tr.from === _tr.to && !_hasYear) _monthDay = _tr.from.slice(5);
             else if (_tr.from === _tr.to) _date = _tr.from;
             else if (_tr.from.endsWith('-01-01') && _tr.to.endsWith('-12-31')) _year = _tr.from.slice(0, 4);
