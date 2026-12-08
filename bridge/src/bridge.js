@@ -9,7 +9,7 @@ const { parseExif } = require('../../media/exif_parser'); // [存图] 一句话�
 // SenTrixWhale bridge v0.1 — 工程鲸桥接(零依赖, Node>=22)
 // 定位: SHW记忆助手的QQ交互前端 — 对话即记忆输入, 检索即回答, 质检即信任.
 //
-// 四层: NapCat(QQ) -> bridge(本文件) -> DS API(对话骨架) + SHW检索API(记忆大坝, 阶段1)
+// 四层: 协议端(QQ/OneBot) -> bridge(本文件) -> 模型(本地4B/9B 或 DS) + SHW检索API(记忆)
 
 const fs = require('fs');
 // [FIX-1] think() 的 usage 原来是局部变量, handle() 里 logChat(..., u) 会 ReferenceError
@@ -187,7 +187,6 @@ function saveMem() { const t = MEM + '.tmp'; fs.writeFileSync(t, JSON.stringify(
 
 const chatHist={};function getHist(w){return(chatHist[w]||[]).slice(-10)}function addHist(w,u,r){if(!chatHist[w])chatHist[w]=[];chatHist[w].push({role:'user',content:u},{role:'assistant',content:r})}
 let shwStats={total:0};async function fetchSHWStats(){if(!cfg.shw||!cfg.shw.enabled)return;try{const d=await(await fetch(cfg.shw.apiBase+'/api/v1/assets?limit=1000',{signal:AbortSignal.timeout(20000)})).json();shwStats.total=(d.items||[]).length;if(d.has_more){const d2=await(await fetch(cfg.shw.apiBase+'/api/v1/assets?limit=1000&offset=1000',{signal:AbortSignal.timeout(20000)})).json();shwStats.total+=(d2.items||[]).length}log('[SHW统计] '+shwStats.total)}catch(e){log('[SHW统计] 失败')}}
-function familySum(){try{const CL=path.join(ROOT,'state','chat_log_sentrix.jsonl');if(!fs.existsSync(CL))return'';const byU={};fs.readFileSync(CL,'utf8').trim().split('\n').filter(l=>l.startsWith('{')).slice(-20).forEach(l=>{try{const d=JSON.parse(l),q=String(d.who||'');if(!byU[q])byU[q]=[];if(d.in)byU[q].push(d.in.slice(0,30))}catch(e){}});return Object.entries(byU).map(([q,m])=>{const k=Object.entries(mem).find(([kk])=>kk===q);return'- '+(k?k[0]:q)+': '+m.join('; ')}).join('\n')}catch(e){return''}}
 
 
 // ---------- 对话历史(最近5轮) ----------
@@ -1210,6 +1209,13 @@ async function think(userText, who) {
         }
     } catch {}
 
+    // 计费护栏：次数/金额任一超限就拒答（与模型无关，本地也计数）
+    if (overLimit()) {
+        const _reply = '今天聊得有点多了，我先歇会儿～';
+        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _reply });
+        await replyTo(dest, _reply, userText);
+        return;
+    }
     const _t0 = Date.now();
     const _m = activeModel();
     const _bodyStr = JSON.stringify({ model: _m.model, max_tokens: 2048, thinking: { type: 'disabled' }, reasoning: false, messages: [
@@ -1518,12 +1524,6 @@ function absentReply(rel, who) {
 }
 
 // 人工标注表里含这个人的照片数（SHW 人脸没绑成人物的簇不算，宁可少说）
-function countLabeled(name) {
-    try {
-        const d = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'people_map.json'), 'utf8'));
-        return Object.values(d).filter((v) => Array.isArray(v) && v.includes(name)).length;
-    } catch (e) { return 0; }
-}
 
 async function countPhotos() {
     // [计数以库为准] 本地 media/photos 可能没同步（批量重传时直接进的 SHW），
@@ -1567,10 +1567,10 @@ let _wsFails = 0;   // 连续断连次数，onopen 清零
 function connect() {
     try {
         ws = new WebSocket(cfg.napcat.wsUrl + '?access_token=' + encodeURIComponent(cfg.napcat.accessToken));
-    } catch (e) { log('[NapCat] WS构造失败: ' + e.message + ', 5s重试'); setTimeout(connect, 5000); return; }
+    } catch (e) { log('[桥] WS构造失败: ' + e.message + ', 5s重试'); setTimeout(connect, 5000); return; }
     ws.onopen = () => {
         lastWsData = Date.now();
-        log('[NapCat] WS已连接' + (_wsFails ? '（此前断开 ' + _wsFails + ' 次）' : ''));
+        log('[桥] WS已连接' + (_wsFails ? '（此前断开 ' + _wsFails + ' 次）' : ''));
         _wsFails = 0;
     };
     ws.onmessage = (ev) => {
@@ -1620,10 +1620,10 @@ function connect() {
         _wsFails++;
         const delay = Math.min(30000, 5000 * Math.pow(2, Math.min(_wsFails - 1, 3)));
         const tip = _wsFails >= 10 ? '  ⚠ 连续失败 ' + _wsFails + ' 次，检查桥进程是否还在' : '';
-        log('[NapCat] WS断开, ' + Math.round(delay / 1000) + 's 后重连（连续第 ' + _wsFails + ' 次）' + tip);
+        log('[桥] WS断开, ' + Math.round(delay / 1000) + 's 后重连（连续第 ' + _wsFails + ' 次）' + tip);
         setTimeout(connect, delay);
     };
-    ws.onerror = () => { if (_wsFails === 0) log('[NapCat] WS错误'); };
+    ws.onerror = () => { if (_wsFails === 0) log('[桥] WS错误'); };
 }
 // 看门狗: 90s无脉强连
 setInterval(() => {
@@ -1636,12 +1636,6 @@ const ALBUM_WORDS = ['广东','浙江','江苏','福建','山东','河南','河�
     '新疆','西藏','海南','贵州','北京','上海','天津','重庆','香港','澳门','台湾',
     '杭州','深圳','广州','西安','济南','南京','成都','武汉','苏州','长沙','郑州','沈阳',
     '大连','青岛','宁波','厦门','石家庄','邯郸','宿州','惠州'];
-function parseAlbum(text) {
-    const m = String(text).match(/([\u4e00-\u9fa5]{1,6})相册/);
-    if (m) return m[1];
-    for (const w of ALBUM_WORDS) if (String(text).includes(w)) return w;
-    return '';
-}
 
 // ── SHW 反解出的地点 → 相册路径 ──────────────────────────
 // SHW 用 pygeocn 离线反解，能到区级（"浙江省杭州市拱墅区"）。
@@ -2287,27 +2281,6 @@ async function _handleInner(userText, senderId, dest, imgs) {
     }
 }
 // 发送节奏: 私聊按句分条,群聊整条发
-async function sendHumanPaced(reply, dest) {
-    if (dest.kind === 'group') {
-        const body = { group_id: Number(dest.id), message: [{ type: 'text', data: { text: reply } }] };
-        await fetch(cfg.napcat.httpUrl + '/send_group_msg', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.napcat.accessToken },
-            body: JSON.stringify(body),
-        });
-        return;
-    }
-    const chunks = reply.split(/(?<=[。!？!？~\n])/).map(s => s.trim()).filter(Boolean);
-    for (let i = 0; i < chunks.length; ++i) {
-        const body = { user_id: Number(dest.id), message: [{ type: 'text', data: { text: chunks[i] } }] };
-        await fetch(cfg.napcat.httpUrl + '/send_private_msg', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.napcat.accessToken },
-            body: JSON.stringify(body),
-        });
-        if (i < chunks.length - 1) await new Promise(r => setTimeout(r, 1500 + Math.random() * 1500));
-    }
-}
 
 // [口癖后处理] 4B 对「禁止某句话」的指令遵从度很低——prompt 里写了两遍
 // 「别追问现在想聊点啥」，它照用。改成发送前直接删掉。
