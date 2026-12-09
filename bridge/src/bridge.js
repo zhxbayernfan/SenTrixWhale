@@ -1937,7 +1937,13 @@ async function _handleInner(userText, senderId, dest, imgs) {
                     album: parsed.path, when: r.when || '', scope: parsed.path, ok: true,
                     rel_file: r.relFile, dedup: !!r.dedup });
                 const day = r.when.slice(0, 10).replace(/:/g, '-');
-                const tail = parsed.precision === 'day' ? day
+                // [时间要说全] 用户给了时刻（22:10）就不能只回"2017-01-01"；
+                // 12:00 是没给时刻时的默认值，不显示（免得假装知道时间）
+                const _hm = (parsed.when instanceof Date && !Number.isNaN(parsed.when.getTime()))
+                    ? `${String(parsed.when.getHours()).padStart(2, '0')}:${String(parsed.when.getMinutes()).padStart(2, '0')}`
+                    : '';
+                const _hmShow = _hm && _hm !== '12:00' ? ' ' + _hm : '';
+                const tail = parsed.precision === 'day' ? (day + _hmShow)
                     : parsed.precision === 'month' ? `${day.slice(0, 7)}（只到月份）`
                         : `${day.slice(0, 4)} 年（只到年份）`;
                 // [看图] 存完让模型看一眼，回一句"这张里是什么"——本地 2 秒/张

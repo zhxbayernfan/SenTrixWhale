@@ -69,9 +69,12 @@ function parseWhen(text, now = new Date()) {
         return isNaN(dt.getTime()) ? null : { date: dt, precision };
     };
 
-    // 时刻：16:50 / 21点49分 / 23点04 / 16时50分
+    // 时刻：16:50 / 21点49分 / 23点04 / 16时50分 / 22.10分（点号分隔，必须带"分"字，
+    // 否则会把 2017.01.01 这种日期误当时刻）
     let hour = null, minute = null;
-    const tm = s.match(/(\d{1,2})\s*[:：]\s*(\d{2})/) || s.match(/(\d{1,2})\s*[点时]\s*(?:(\d{1,2})\s*分?)?/);
+    const tm = s.match(/(\d{1,2})\s*[:：]\s*(\d{2})/)
+        || s.match(/(\d{1,2})\s*[.．]\s*(\d{1,2})\s*分/)
+        || s.match(/(\d{1,2})\s*[点时]\s*(?:(\d{1,2})\s*分?)?/);
     if (tm) {
         hour = Number(tm[1]);
         minute = tm[2] ? Number(tm[2]) : 0;
@@ -261,7 +264,11 @@ function parsePlace(text, homeProvince = '广东', inPrompt = false) {
 
     // ── 国外：国 + 用户说得出的一层（市或州）──
     const country = wHits.find((x) => x.kind === 'country');
-    const region = wHits.find((x) => x.kind !== 'country');
+    // 用户可能同时说"巴伐利亚州慕尼黑市"——优先取市（更具体），州只作兜底
+    // （1209 实测：按长度排序会选"巴伐利亚"这个州，把市丢了）
+    const region = wHits.find((x) => x.kind === 'city')
+        || wHits.find((x) => x.kind === 'state')
+        || wHits.find((x) => x.kind !== 'country');
     const anyWorld = country || region;
     if (anyWorld) {
         const cz = country || (region && { country: region.country, continent: region.continent, name: region.country });
