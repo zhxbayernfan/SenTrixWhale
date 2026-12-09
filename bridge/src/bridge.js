@@ -2011,6 +2011,8 @@ async function _handleInner(userText, senderId, dest, imgs) {
                 // 回复先发出去，写回 SHW 在后台跑，不挡用户下一句
                 if (vision && r.assetId) pushCaptionToSHW(r.assetId, vision).catch(() => {});
             } else if (r.undated) {
+                chatLog({ event: 'ingest', who: senderId, dest: dest.kind, ok: false,
+                    error: String(r.error || 'undated').slice(0, 80), album: parsed.path, when: '' });
                 // 解析不出时间就不入库。以前 ingestPhoto 会用 new Date() 兜底，
                 // 把"补传的图"记成当天拍摄，还写进 EXIF 覆盖掉原始时间（见巴伐利亚那条）。
                 await replyTo(dest, r.error, said);
