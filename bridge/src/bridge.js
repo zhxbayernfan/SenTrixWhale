@@ -1985,7 +1985,11 @@ async function _handleInner(userText, senderId, dest, imgs) {
             if (r.ok) {
                 log('[存图] ' + r.relFile + ' -> ' + r.assetId + ' (' + parsed.precision + ')');
                 const day = r.when.slice(0, 10).replace(/:/g, '-');
-                const tail = parsed.precision === 'day' ? day
+                const _hm = (parsed.when instanceof Date && !Number.isNaN(parsed.when.getTime()))
+                    ? `${String(parsed.when.getHours()).padStart(2, '0')}:${String(parsed.when.getMinutes()).padStart(2, '0')}`
+                    : '';
+                const _hmShow = _hm && _hm !== '12:00' ? ' ' + _hm : '';
+                const tail = parsed.precision === 'day' ? (day + _hmShow)
                     : parsed.precision === 'month' ? `${day.slice(0, 7)}（只到月份）`
                         : `${day.slice(0, 4)} 年（只到年份）`;
                 // [看图] 存完让模型看一眼，回一句"这张里是什么"——本地 2 秒/张
