@@ -69,9 +69,11 @@ function parseWhen(text, now = new Date()) {
         return isNaN(dt.getTime()) ? null : { date: dt, precision };
     };
 
-    // 时刻：16:50 / 21点49分 / 23点04 / 16时50分
+    // 时刻：16:50 / 21点49分 / 22.10分（点号必须带"分"，避免误伤日期）
     let hour = null, minute = null;
-    const tm = s.match(/(\d{1,2})\s*[:：]\s*(\d{2})/) || s.match(/(\d{1,2})\s*[点时]\s*(?:(\d{1,2})\s*分?)?/);
+    const tm = s.match(/(\d{1,2})\s*[:：]\s*(\d{2})/)
+        || s.match(/(\d{1,2})\s*[.．]\s*(\d{1,2})\s*分/)
+        || s.match(/(\d{1,2})\s*[点时]\s*(?:(\d{1,2})\s*分?)?/);
     if (tm) {
         hour = Number(tm[1]);
         minute = tm[2] ? Number(tm[2]) : 0;
@@ -261,7 +263,9 @@ function parsePlace(text, homeProvince = '广东', inPrompt = false) {
 
     // ── 国外：国 + 用户说得出的一层（市或州）──
     const country = wHits.find((x) => x.kind === 'country');
-    const region = wHits.find((x) => x.kind !== 'country');
+    const region = wHits.find((x) => x.kind === 'city')
+        || wHits.find((x) => x.kind === 'state')
+        || wHits.find((x) => x.kind !== 'country');
     const anyWorld = country || region;
     if (anyWorld) {
         const cz = country || (region && { country: region.country, continent: region.continent, name: region.country });
