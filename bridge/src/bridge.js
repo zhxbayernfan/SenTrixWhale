@@ -1932,6 +1932,10 @@ async function _handleInner(userText, senderId, dest, imgs) {
             }
             if (r.ok) {
                 log('[存图] ' + r.relFile + ' -> ' + r.assetId + ' (' + parsed.precision + ')');
+                // [chatlog] 存图也是一种动作，要留痕：哪张、存到哪、什么时间、谁传的
+                chatLog({ event: 'ingest', who: senderId, dest: dest.kind, asset_id: r.assetId,
+                    album: parsed.path, when: r.when || '', scope: parsed.path, ok: true,
+                    rel_file: r.relFile, dedup: !!r.dedup });
                 const day = r.when.slice(0, 10).replace(/:/g, '-');
                 const tail = parsed.precision === 'day' ? day
                     : parsed.precision === 'month' ? `${day.slice(0, 7)}（只到月份）`
@@ -1959,14 +1963,19 @@ async function _handleInner(userText, senderId, dest, imgs) {
                 // 回复先发出去，写回 SHW 在后台跑，不挡用户下一句
                 if (vision && r.assetId) pushCaptionToSHW(r.assetId, vision).catch(() => {});
             } else if (r.undated) {
+                chatLog({ event: 'ingest', who: senderId, dest: dest.kind, ok: false,
+                    error: String(r.error || 'undated').slice(0, 80), album: parsed.path, when: '' });
                 // 解析不出时间就不入库。以前 ingestPhoto 会用 new Date() 兜底，
                 // 把"补传的图"记成当天拍摄，还写进 EXIF 覆盖掉原始时间（见巴伐利亚那条）。
                 await replyTo(dest, r.error, said);
             } else {
+                chatLog({ event: 'ingest', who: senderId, dest: dest.kind, ok: false,
+                    error: String(r.error || '').slice(0, 80), album: parsed.path });
                 await replyTo(dest, '存的时候出了岔子：' + String(r.error).slice(0, 60), said);
             }
         } catch (e) {
             log('[存图] 出错: ' + e.message);
+            chatLog({ event: 'ingest', who: senderId, dest: dest.kind, ok: false, error: String(e.message).slice(0, 80) });
             await replyTo(dest, '存图出错了，再试一次？', said);
         }
     }
