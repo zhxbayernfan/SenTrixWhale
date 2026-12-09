@@ -278,6 +278,8 @@ function activeModel() {
 
 // ---------- SHW检索桩(阶段1主功能): 对接SHW检索API, 拿回记忆证据 ----------
 function timeRangeOf(q) {  // [FIX-7] 时间词 -> SHW 的 time_range + 本地校验区间
+    // 两位/四位年份换算：<=30 按 20xx（17→2017），>30 按 19xx（99→1999）
+    const _yyOf = (v) => { const n = Number(v); return n <= 30 ? 2000 + n : 1900 + n; };
     const d = new Date();
     const y = d.getFullYear(), m = d.getMonth() + 1;
     const iso = (a) => a.toISOString().slice(0, 10);
@@ -306,8 +308,30 @@ function timeRangeOf(q) {  // [FIX-7] 时间词 -> SHW 的 time_range + 本地�
     }
     if (/上个月/.test(q)) return mk(m === 1 ? y - 1 : y, m === 1 ? 12 : m - 1);
     if (/上周|上星期|这几天|最近/.test(q)) { const t = new Date(Date.now() - 7 * 864e5); return mk(t.getFullYear(), t.getMonth() + 1); }
+    // [中文数字年份] "一七年""二零一七年""一九九九"
+    const _cnDigit = { '〇':0,'零':0,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9 };
+    const _cnYear = q.match(/([〇零一二三四五六七八九]{2,4})\s*年/);
+    if (_cnYear) {
+        const digits = _cnYear[1].split('').map((c) => _cnDigit[c]).join('');
+        if (digits.length === 2 || digits.length === 4) {
+            const yy = digits.length === 2 ? _yyOf(digits) : Number(digits);
+            const _ymd = q.match(/([〇零一二三四五六七八九]{2,4})\s*年\s*([一二三四五六七八九十]{1,3})\s*月\s*([一二三四五六七八九十]{1,3})\s*[日号]/);
+            const _md2num = (t) => {
+                const m2 = { '一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10 };
+                if (t.length === 1) return m2[t] || 0;
+                if (t[0] === '十') return 10 + (m2[t[1]] || 0);
+                if (t[1] === '十') return (m2[t[0]] || 0) * 10 + (m2[t[2]] || 0);
+                return m2[t] || 0;
+            };
+            if (_ymd) {
+                const mm = _md2num(_ymd[2]), dd = _md2num(_ymd[3]);
+                const _d = new Date(Date.UTC(yy, mm - 1, dd));
+                return { label: `${yy}年${mm}月${dd}日`, from: _d.toISOString().slice(0, 10), to: _d.toISOString().slice(0, 10) };
+            }
+            return { label: `${yy}年`, from: `${yy}-01-01`, to: `${yy}-12-31` };
+        }
+    }
     // [两位年份] "17年1月1日""17年"——用户口语最常说这个，4 位正则认不出来
-    const _yyOf = (v) => { const n = Number(v); return n <= 30 ? 2000 + n : 1900 + n; };
     const ymd2_ = q.match(/(\d{2})年(\d{1,2})月(\d{1,2})[日号]?/);
     if (ymd2_) {
         const yy = _yyOf(ymd2_[1]), mm = Number(ymd2_[2]), dd = Number(ymd2_[3]);
