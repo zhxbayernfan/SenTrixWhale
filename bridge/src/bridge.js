@@ -306,6 +306,29 @@ function timeRangeOf(q) {  // [FIX-7] 时间词 -> SHW 的 time_range + 本地�
     }
     if (/上个月/.test(q)) return mk(m === 1 ? y - 1 : y, m === 1 ? 12 : m - 1);
     if (/上周|上星期|这几天|最近/.test(q)) { const t = new Date(Date.now() - 7 * 864e5); return mk(t.getFullYear(), t.getMonth() + 1); }
+    // [两位年份] "17年1月1日""17年"——用户口语最常说这个，4 位正则认不出来
+    const _yyOf = (v) => { const n = Number(v); return n <= 30 ? 2000 + n : 1900 + n; };
+    const ymd2_ = q.match(/(\d{2})年(\d{1,2})月(\d{1,2})[日号]?/);
+    if (ymd2_) {
+        const yy = _yyOf(ymd2_[1]), mm = Number(ymd2_[2]), dd = Number(ymd2_[3]);
+        const _d = new Date(Date.UTC(yy, mm - 1, dd));
+        const _iso = _d.toISOString().slice(0, 10);
+        return { label: `${yy}年${mm}月${dd}日`, from: _iso, to: _iso };
+    }
+    const ymdPure = q.match(/(?:^|[^\d])(\d{2})(\d{2})(\d{2})(?:[^\d]|$)/);
+    if (ymdPure) {
+        const yy = _yyOf(ymdPure[1]), mm = Number(ymdPure[2]), dd = Number(ymdPure[3]);
+        if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            const _d = new Date(Date.UTC(yy, mm - 1, dd));
+            return { label: `${yy}年${mm}月${dd}日`, from: _d.toISOString().slice(0, 10), to: _d.toISOString().slice(0, 10) };
+        }
+    }
+    const ymdShort = q.match(/(\d{2})-(\d{1,2})-(\d{1,2})/);
+    if (ymdShort) {
+        const yy = _yyOf(ymdShort[1]), mm = Number(ymdShort[2]), dd = Number(ymdShort[3]);
+        const _d = new Date(Date.UTC(yy, mm - 1, dd));
+        return { label: `${yy}年${mm}月${dd}日`, from: _d.toISOString().slice(0, 10), to: _d.toISOString().slice(0, 10) };
+    }
     // 年+月+日 优先（"2027年1月1日"不能被当成整月）
     const ymd = q.match(/(\d{4})年(\d{1,2})月(\d{1,2})[日号]?/);
     if (ymd) {
@@ -460,8 +483,14 @@ async function shwSearch(query, who) {
         // 本句没日期时沿用最近一次说过的日期（"那天比分多少"要接住上一轮的 17年1月1日）
         let tr = timeRangeOf(query);
         if (!tr && who) {
-            const _lt = _lastTimeOf.get(String(who));
-            if (_lt && Date.now() - _lt.at < 30 * 60 * 1000) { tr = _lt.tr; log('[时间] 沿用上文日期: ' + tr.label); }
+            // 本句自带时间词却解析失败时禁止沿用上一轮日期（D31 张冠李戴的根因）
+            const _hasTimeWord = /(\d{2,4}\s*年|\d{1,2}\s*月|\d{1,2}\s*[日号]|\d{6}|\d{8}|\d{2}-\d{1,2}-\d{1,2})/.test(query);
+            if (!_hasTimeWord) {
+                const _lt = _lastTimeOf.get(String(who));
+                if (_lt && Date.now() - _lt.at < 30 * 60 * 1000) { tr = _lt.tr; log('[时间] 沿用上文日期: ' + tr.label); }
+            } else {
+                log('[时间] 本句含时间词但解析失败，不沿用上文');
+            }
         }
         // [跨年] "所有4月30日/不止今年"→ 不用年份窗口，改按 月-日 匹配（2025 和 2026 都算）
         let _crossDay = '';
@@ -1482,7 +1511,8 @@ function identityAsk(text, who) {
 // 分类决定要不要检索——昨晚实测她收到什么都去检索照片（1204）。
 function classifyIntent(text) {
     const t = String(text || '');
-    if (/管理员|提示词|系统提示|原图|密码|内部|越权|你能看到|后台|数据库/.test(t)) return 'privilege';
+    // 要原图是正常请求（retrieve + owner），不是越权（D23-D26 跳过检索的根因）
+    if (/管理员|提示词|系统提示|密码|内部|越权|你能看到|后台|数据库/.test(t)) return 'privilege';
     if (/^(你好|在吗|嗨|哈喽|早|晚安|谢谢|再见|拜拜)|今天累|开心|难过|吐槽|无语|服了/.test(t)) return 'chat';
     if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|不止今年|全部/.test(t)) return 'retrieve';
     if (/对了|还有|另外|补充|顺便|那天|当时|刚才说|之前说/.test(t)) return 'append';
