@@ -278,6 +278,7 @@ function activeModel() {
 
 // ---------- SHW检索桩(阶段1主功能): 对接SHW检索API, 拿回记忆证据 ----------
 function timeRangeOf(q) {  // [FIX-7] 时间词 -> SHW 的 time_range + 本地校验区间
+    const _yyOf = (v) => { const n = Number(v); return n <= 30 ? 2000 + n : 1900 + n; };
     const d = new Date();
     const y = d.getFullYear(), m = d.getMonth() + 1;
     const iso = (a) => a.toISOString().slice(0, 10);
@@ -307,7 +308,6 @@ function timeRangeOf(q) {  // [FIX-7] 时间词 -> SHW 的 time_range + 本地�
     if (/上个月/.test(q)) return mk(m === 1 ? y - 1 : y, m === 1 ? 12 : m - 1);
     if (/上周|上星期|这几天|最近/.test(q)) { const t = new Date(Date.now() - 7 * 864e5); return mk(t.getFullYear(), t.getMonth() + 1); }
     // [两位年份] "17年1月1日""17年"
-    const _yyOf = (v) => { const n = Number(v); return n <= 30 ? 2000 + n : 1900 + n; };
     const ymd2_ = q.match(/(\d{2})年(\d{1,2})月(\d{1,2})[日号]?/);
     if (ymd2_) {
         const yy = _yyOf(ymd2_[1]), mm = Number(ymd2_[2]), dd = Number(ymd2_[3]);
