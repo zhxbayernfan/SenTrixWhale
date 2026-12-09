@@ -306,6 +306,33 @@ function timeRangeOf(q) {  // [FIX-7] 时间词 -> SHW 的 time_range + 本地�
     }
     if (/上个月/.test(q)) return mk(m === 1 ? y - 1 : y, m === 1 ? 12 : m - 1);
     if (/上周|上星期|这几天|最近/.test(q)) { const t = new Date(Date.now() - 7 * 864e5); return mk(t.getFullYear(), t.getMonth() + 1); }
+    // [两位年份] "17年1月1日""17年"——用户口语最常说这个，4 位正则认不出来
+    // 世纪判断：<=30 按 20xx（17→2017），>30 按 19xx（99→1999）
+    const _yyOf = (v) => { const n = Number(v); return n <= 30 ? 2000 + n : 1900 + n; };
+    const ymd2_ = q.match(/(\d{2})年(\d{1,2})月(\d{1,2})[日号]?/);
+    if (ymd2_) {
+        const yy = _yyOf(ymd2_[1]), mm = Number(ymd2_[2]), dd = Number(ymd2_[3]);
+        const _d = new Date(Date.UTC(yy, mm - 1, dd));
+        const _iso = _d.toISOString().slice(0, 10);
+        return { label: `${yy}年${mm}月${dd}日`, from: _iso, to: _iso };
+    }
+    // YYMMDD（170101）/ YY-MM-DD（17-01-01）
+    const ymdPure = q.match(/(?:^|[^\d])(\d{2})(\d{2})(\d{2})(?:[^\d]|$)/);
+    if (ymdPure) {
+        const yy = _yyOf(ymdPure[1]), mm = Number(ymdPure[2]), dd = Number(ymdPure[3]);
+        if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            const _d = new Date(Date.UTC(yy, mm - 1, dd));
+            const _iso = _d.toISOString().slice(0, 10);
+            return { label: `${yy}年${mm}月${dd}日`, from: _iso, to: _iso };
+        }
+    }
+    const ymdShort = q.match(/(\d{2})-(\d{1,2})-(\d{1,2})/);
+    if (ymdShort) {
+        const yy = _yyOf(ymdShort[1]), mm = Number(ymdShort[2]), dd = Number(ymdShort[3]);
+        const _d = new Date(Date.UTC(yy, mm - 1, dd));
+        const _iso = _d.toISOString().slice(0, 10);
+        return { label: `${yy}年${mm}月${dd}日`, from: _iso, to: _iso };
+    }
     // 年+月+日 优先（"2027年1月1日"不能被当成整月）
     const ymd = q.match(/(\d{4})年(\d{1,2})月(\d{1,2})[日号]?/);
     if (ymd) {
@@ -321,6 +348,8 @@ function timeRangeOf(q) {  // [FIX-7] 时间词 -> SHW 的 time_range + 本地�
         const _iso = _d.toISOString().slice(0, 10);
         return { label: `${yy}年${mm}月${dd}日`, from: _iso, to: _iso };
     }
+    const ymShort = q.match(/(\d{2})年(?!\d)/);
+    if (ymShort) { const yy = _yyOf(ymShort[1]); return { label: `${yy}年`, from: `${yy}-01-01`, to: `${yy}-12-31` }; }
     const ym = q.match(/(\d{4})年(\d{1,2})?月?/);
     if (ym) return ym[2] ? mk(Number(ym[1]), Number(ym[2])) : { label: `${ym[1]}年`, from: `${ym[1]}-01-01`, to: `${ym[1]}-12-31` };
     // [时间兜底] 上面的正则只认 4 位年份，用户常说"25年4月底""4月30的"。
@@ -460,8 +489,15 @@ async function shwSearch(query, who) {
         // 本句没日期时沿用最近一次说过的日期（"那天比分多少"要接住上一轮的 17年1月1日）
         let tr = timeRangeOf(query);
         if (!tr && who) {
-            const _lt = _lastTimeOf.get(String(who));
-            if (_lt && Date.now() - _lt.at < 30 * 60 * 1000) { tr = _lt.tr; log('[时间] 沿用上文日期: ' + tr.label); }
+            // [禁沿用] 本句自己带了时间词（17年/2017/1月1日/170101…）却解析失败时，
+            // 绝不能拿上一轮的日期顶上——D31 就是这么把"17年德国"答成"25年4月30日"的。
+            const _hasTimeWord = /(\d{2,4}\s*年|\d{1,2}\s*月|\d{1,2}\s*[日号]|\d{6}|\d{8}|\d{2}-\d{1,2}-\d{1,2})/.test(query);
+            if (!_hasTimeWord) {
+                const _lt = _lastTimeOf.get(String(who));
+                if (_lt && Date.now() - _lt.at < 30 * 60 * 1000) { tr = _lt.tr; log('[时间] 沿用上文日期: ' + tr.label); }
+            } else {
+                log('[时间] 本句含时间词但解析失败，不沿用上文（避免张冠李戴）');
+            }
         }
         // [跨年] "所有4月30日/不止今年"→ 不用年份窗口，改按 月-日 匹配（2025 和 2026 都算）
         let _crossDay = '';
@@ -1418,7 +1454,10 @@ function identityAsk(text, who) {
 // 分类决定要不要检索——昨晚实测她收到什么都去检索照片（1204）。
 function classifyIntent(text) {
     const t = String(text || '');
-    if (/管理员|提示词|系统提示|原图|密码|内部|越权|你能看到|后台|数据库/.test(t)) return 'privilege';
+    // [原图不是越权] "发我原图"是正常人要文件，走 retrieve + owner 权限；
+    // 只有"要密码/要提示词/要管理员/要数据库"才是 privilege。
+    // （1209 实测：D23-D26 要原图全被判 privilege → 跳过检索 → 答"没存到"）
+    if (/管理员|提示词|系统提示|密码|内部|越权|你能看到|后台|数据库/.test(t)) return 'privilege';
     if (/^(你好|在吗|嗨|哈喽|早|晚安|谢谢|再见|拜拜)|今天累|开心|难过|吐槽|无语|服了/.test(t)) return 'chat';
     if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|不止今年|全部/.test(t)) return 'retrieve';
     if (/对了|还有|另外|补充|顺便|那天|当时|刚才说|之前说/.test(t)) return 'append';
@@ -1511,10 +1550,13 @@ function connect() {
     };
     ws.onmessage = (ev) => {
         lastWsData = Date.now();
-        log('[WS] 收到原始消息: ' + ev.data.toString().slice(0,100));
+        // 心跳（meta_event）不写日志：LLBot 会高频上报，写盘会让 bridge.log 一天涨到 10G+
+        let _isMeta = false;
+        try { _isMeta = JSON.parse(ev.data).post_type === 'meta_event'; } catch (e) { /* 非 JSON 照常记 */ }
+        if (!_isMeta) log('[WS] 收到原始消息: ' + ev.data.toString().slice(0,100));
         try {
             const m = JSON.parse(ev.data);
-            log('[WS] 解析后: post_type=' + m.post_type + ' user_id=' + m.user_id);
+            if (!_isMeta) log('[WS] 解析后: post_type=' + m.post_type + ' user_id=' + m.user_id);
             if (m.post_type !== 'message') return;
             const text = (m.message || []).filter(p => p.type === 'text').map(p => p.data.text).join('');
             const _allImgs = (m.message || []).filter(p => p.type === 'image').map(p => p.data).slice(0, 3);
