@@ -2006,6 +2006,9 @@ async function _handleInner(userText, senderId, dest, imgs) {
                         }
                     } catch (e2) { log('[看图] 写 sidecar 失败: ' + e2.message); }
                 }
+                chatLog({ event: 'ingest', who: senderId, dest: dest.kind, asset_id: r.assetId,
+                    album: parsed.path, when: r.when || '', scope: parsed.path, ok: true,
+                    rel_file: r.relFile, dedup: !!r.dedup });
                 const head = `收好了 🐳 收进《${parsed.path}》，记作 ${tail}。${r.dedup ? '（这张之前收过，没重复占地方）' : ''}`;
                 await replyTo(dest, vision ? `${head}\n这张里是：${vision}` : head, said);
                 // 回复先发出去，写回 SHW 在后台跑，不挡用户下一句
@@ -2017,10 +2020,13 @@ async function _handleInner(userText, senderId, dest, imgs) {
                 // 把"补传的图"记成当天拍摄，还写进 EXIF 覆盖掉原始时间（见巴伐利亚那条）。
                 await replyTo(dest, r.error, said);
             } else {
+                chatLog({ event: 'ingest', who: senderId, dest: dest.kind, ok: false,
+                    error: String(r.error || '').slice(0, 80), album: parsed.path });
                 await replyTo(dest, '存的时候出了岔子：' + String(r.error).slice(0, 60), said);
             }
         } catch (e) {
             log('[存图] 出错: ' + e.message);
+            chatLog({ event: 'ingest', who: senderId, dest: dest.kind, ok: false, error: String(e.message).slice(0, 80) });
             await replyTo(dest, '存图出错了，再试一次？', said);
         }
     }
