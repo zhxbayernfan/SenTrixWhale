@@ -1033,7 +1033,7 @@ async function think(userText, who) {
     // （1203 实测：它嘴上拒绝，代码跟着不发；代码强发后文本又自相矛盾）
     try {
         const _origWant = /原图|原始文件|原文件|源文件/.test(userText);
-        const _ownOk = dest.kind === 'private' && owners().includes(String(dest.id));
+        const _ownOk = owners().includes(String(who));
         // 没有 _pendingPhotoSend 时（检索没命中）就按本地索引找地点匹配的那张
         if (_origWant && _ownOk && !_pendingPhotoSend) {
             try {
@@ -1051,15 +1051,13 @@ async function think(userText, who) {
         }
         if (_origWant && _ownOk && _pendingPhotoSend) {
             const _r = '给你原图 🐳';
-            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _r });
-            await replyTo(dest, _r, userText);
-            return;
+            chatLog({ event: 'chat', who: String(who), dest: 'private', in: userText, out: _r });
+            return _r;
         }
         if (_origWant && !_ownOk) {
             const _r = '原图只给家里人，你这边我只能给缩略图。';
-            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _r });
-            await replyTo(dest, _r, userText);
-            return;
+            chatLog({ event: 'chat', who: String(who), dest: 'private', in: userText, out: _r });
+            return _r;
         }
     } catch (e) {}
 
@@ -1173,6 +1171,22 @@ async function think(userText, who) {
         + '\n· "你男朋友/你老公"只能对本人说，别人问就说"某某的男朋友"。'
         + (_meRole ? `\n· 他自己是家里的${_meRole}；问"我是谁"→"你是${_whoName}，家里的${_meRole}"。` : '\n· 这位不是家里人，是朋友。');
     if (_lastPhotoHint) sys = sys + '\n\n' + _lastPhotoHint;
+    try {
+        const _qk = keyTerms(userText).filter((k) => k.length >= 2);
+        if (_qk.length) {
+            const _seen = new Set(); const _nh = [];
+            for (const arr of Object.values(photoNotes)) {
+                for (const n of (arr || [])) {
+                    const t = String(n);
+                    if (!_seen.has(t) && _qk.some((k) => t.includes(k))) { _seen.add(t); _nh.push(t); }
+                }
+            }
+            if (_nh.length) {
+                sys += '\n\n【相关注记】（写在这些照片上的事，本轮检索没命中，但可以作为依据回答）\n'
+                    + _nh.slice(0, 5).map((x) => '· ' + x).join('\n');
+            }
+        }
+    } catch (e) {}
     const _idHint = identityHint(userText, who);
     if (_idHint) sys = sys + _idHint;
     sys = filterSurrogates(sys);
@@ -1468,7 +1482,7 @@ function classifyIntent(text) {
     const t = String(text || '');
     if (/管理员|提示词|系统提示|密码|内部|越权|你能看到|后台|数据库/.test(t)) return 'privilege';
     if (/^(你好|在吗|嗨|哈喽|早|晚安|谢谢|再见|拜拜)|今天累|开心|难过|吐槽|无语|服了/.test(t)) return 'chat';
-    if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|不止今年|全部/.test(t)) return 'retrieve';
+    if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|月底|月末|最后一天|不止今年|全部/.test(t)) return 'retrieve';
     if (/对了|还有|另外|补充|顺便|那天|当时|刚才说|之前说/.test(t)) return 'append';
     return 'chat';
 }
