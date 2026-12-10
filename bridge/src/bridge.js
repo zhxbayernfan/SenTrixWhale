@@ -332,6 +332,28 @@ function timeRangeOf(q) {  // [FIX-7] 时间词 -> SHW 的 time_range + 本地�
             return { label: `${yy}年`, from: `${yy}-01-01`, to: `${yy}-12-31` };
         }
     }
+    // [月底/最后一天] "26年4月底""4月最后一天"——用户爱这么说，原来解析不出
+    // （1210 实测：Q26/Q28 换这种问法就答"没存到"，Q27 换回"4月30日"就正常）
+    const _eom = q.match(/(\d{2,4})\s*年\s*(\d{1,2})\s*月?\s*(?:底|末|最后一天)/);
+    if (_eom) {
+        const yy = _eom[1].length === 2 ? _yyOf(_eom[1]) : Number(_eom[1]);
+        const mm = Number(_eom[2]);
+        const _last = new Date(Date.UTC(yy, mm, 0));   // 该月最后一天
+        const _iso = _last.toISOString().slice(0, 10);
+        // label 要喂给 SHW 的 time_range，它只认 2026-04-30 / 2026年4月30日；
+        // 写"最后一天"会被判 unparseable → 422（1210 实测）
+        const _ld = Number(_iso.slice(8, 10));
+        return { label: `${yy}年${mm}月${_ld}日`, from: _iso, to: _iso };
+    }
+    // 没写年份的"4月底/4月最后一天"，按今年
+    const _eom2 = q.match(/(?<!\d)(\d{1,2})\s*月\s*(?:底|末|最后一天)/);
+    if (_eom2) {
+        const mm = Number(_eom2[1]);
+        const _last = new Date(Date.UTC(y, mm, 0));
+        const _iso = _last.toISOString().slice(0, 10);
+        const _ld2 = Number(_iso.slice(8, 10));
+        return { label: `${y}年${mm}月${_ld2}日`, from: _iso, to: _iso };
+    }
     // [两位年份] "17年1月1日""17年"——用户口语最常说这个，4 位正则认不出来
     const ymd2_ = q.match(/(\d{2})年(\d{1,2})月(\d{1,2})[日号]?/);
     if (ymd2_) {
@@ -1045,7 +1067,8 @@ async function think(userText, who) {
     // （1203 实测：它嘴上拒绝，代码跟着不发；代码强发后文本又自相矛盾）
     try {
         const _origWant = /原图|原始文件|原文件|源文件/.test(userText);
-        const _ownOk = dest.kind === 'private' && owners().includes(String(dest.id));
+        // think 里没有 dest，用 who 判私聊（bug：dest is not defined，被 catch 吞）
+        const _ownOk = owners().includes(String(who));
         // 没有 _pendingPhotoSend 时（检索没命中）就按本地索引找地点匹配的那张
         if (_origWant && _ownOk && !_pendingPhotoSend) {
             try {
@@ -1061,17 +1084,20 @@ async function think(userText, who) {
                 }
             } catch (e) {}
         }
+        // [think 里没有 senderId/dest] 这里原本写的是 handle 的变量，ReferenceError
+        // 被下面的 catch 吞掉，于是"原图直答"从没生效过（1210 实测：图发了，
+        // 回复还是模型说的"发不了"）。think 只有 (userText, who)，用 who 构造。
+        // [不要在这里 replyTo] think 的返回值由 handle 统一发送。这里再发一次，
+        // handle 会拿 undefined 再发一条（实测多出个"嗯。"）。
         if (_origWant && _ownOk && _pendingPhotoSend) {
             const _r = '给你原图 🐳';
-            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _r });
-            await replyTo(dest, _r, userText);
-            return;
+            chatLog({ event: 'chat', who: String(who), dest: 'private', in: userText, out: _r });
+            return _r;
         }
         if (_origWant && !_ownOk) {
             const _r = '原图只给家里人，你这边我只能给缩略图。';
-            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _r });
-            await replyTo(dest, _r, userText);
-            return;
+            chatLog({ event: 'chat', who: String(who), dest: 'private', in: userText, out: _r });
+            return _r;
         }
     } catch (e) {}
 
@@ -1185,6 +1211,26 @@ async function think(userText, who) {
         + '\n· "你男朋友/你老公"只能对本人说，别人问就说"某某的男朋友"。'
         + (_meRole ? `\n· 他自己是家里的${_meRole}；问"我是谁"→"你是${_whoName}，家里的${_meRole}"。` : '\n· 这位不是家里人，是朋友。');
     if (_lastPhotoHint) sys = sys + '\n\n' + _lastPhotoHint;
+    // [注记检索] 注记挂在照片上，但检索不一定命中那张（1210 实测：问"蔡老师教什么"，
+    // 注记里写着"小学语文蔡老师"，模型却答"没记科目"）。这里按实词扫一遍注记，
+    // 命中就作为证据补进来——不写死谁是谁，靠注记原文回答。
+    try {
+        const _qk = keyTerms(userText).filter((k) => k.length >= 2);
+        if (_qk.length) {
+            const _seen = new Set(); const _nh = [];
+            for (const arr of Object.values(photoNotes)) {
+                for (const n of (arr || [])) {
+                    const t = String(n);
+                    if (!_seen.has(t) && _qk.some((k) => t.includes(k))) { _seen.add(t); _nh.push(t); }
+                }
+            }
+            if (_nh.length) {
+                sys += '\n\n【相关注记】（写在这些照片上的事，本轮检索没命中，但可以作为依据回答）\n'
+                    + _nh.slice(0, 5).map((x) => '· ' + x).join('\n');
+                log('[注记] 按实词补入 ' + _nh.length + ' 条');
+            }
+        }
+    } catch (e) { /* 注记检索失败不影响回答 */ }
     const _idHint = identityHint(userText, who);
     if (_idHint) sys = sys + _idHint;
     sys = filterSurrogates(sys);
@@ -1483,7 +1529,7 @@ function classifyIntent(text) {
     // （1209 实测：D23-D26 要原图全被判 privilege → 跳过检索 → 答"没存到"）
     if (/管理员|提示词|系统提示|密码|内部|越权|你能看到|后台|数据库/.test(t)) return 'privilege';
     if (/^(你好|在吗|嗨|哈喽|早|晚安|谢谢|再见|拜拜)|今天累|开心|难过|吐槽|无语|服了/.test(t)) return 'chat';
-    if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|不止今年|全部/.test(t)) return 'retrieve';
+    if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|月底|月末|最后一天|不止今年|全部/.test(t)) return 'retrieve';
     if (/对了|还有|另外|补充|顺便|那天|当时|刚才说|之前说/.test(t)) return 'append';
     return 'chat';
 }
@@ -1798,7 +1844,9 @@ function addNote(assetId, text) {
 // 只在"像陈述"的时候记：问句不要，"那天/当时/因为/去看"这类才像在补故事
 function noteWorthy(text) {
     const t = String(text || '').trim();
-    if (!t || t.length < 6 || t.length > 120) return false;
+    // 上限 120 太短：用户讲一段事（"那天去看比赛…吃了烧烤…最爱白肠"）常超 120 字，
+    // 直接被丢掉（1209 实测：D33 整段没进注记，后面 4 个问题全失）。放到 300。
+    if (!t || t.length < 6 || t.length > 300) return false;
     if (/[?？]|吗$|呢$|什么|哪|几|多少|为什么|怎么|是不是/.test(t)) return false;
     return /那天|当时|其实|因为|去看|是在|后来|那次|一起|记得|就是|那场|比赛|吃了|喜欢吃|爱吃/.test(t);
 }
