@@ -1206,6 +1206,9 @@ async function think(userText, who) {
         + '\n· 【读注记】回答和照片有关的问题前，先仔细看一遍【照片注记】和【相关注记】——'
         + '人名、科目、事件、关系常只写在注记里，画面描述里没有。注记里写了的，就照它答，'
         + '不要说"没存到"或"没写"；注记里没写的，才说不知道。'
+        + '\n· 【问"干啥了/做了什么"】问的是那天发生的事，注记里写了就直接答那件事'
+        + '（"去看了比赛""回小学看老师"），不要只描述照片里是什么东西。'
+        + '注记和照片是两回事：照片是一盘菜，说明那天吃了什么；不是"照片里只有一盘菜所以不知道"。'
         + '\n· 描述里的英文照抄原文，不要翻译。'
         + '\n\n【身份速查】'
         + `\n· 现在是 ${_whoName}（${who}）在跟你说话。`
@@ -1231,6 +1234,26 @@ async function think(userText, who) {
                 sys += '\n\n【相关注记】（写在这些照片上的事，本轮检索没命中，但可以作为依据回答）\n'
                     + _nh.slice(0, 5).map((x) => '· ' + x).join('\n');
                 log('[注记] 按实词补入 ' + _nh.length + ' 条');
+            }
+        }
+        // [同一天注记聚合] 问"那天在德国干啥了"时，检索可能只命中白肠那张（没注记），
+        // 而"看比赛"的注记挂在同一天的安联那张上——同一天的照片注记要一起给模型。
+        const _trN = timeRangeOf(userText);
+        if (_trN) {
+            const _day = String(_trN.from).slice(0, 10);
+            const _files = new Set(localIndex.index().filter((x) => String(x.date) === _day).map((x) => x.file));
+            if (_files.size) {
+                try {
+                    const _list = await fetch(cfg.shw.apiBase + '/api/v1/assets?limit=1000', { signal: AbortSignal.timeout(8000) }).then((r) => r.json());
+                    const _ids = (_list.items || []).filter((a) => _files.has(a.file_name)).map((a) => a.id);
+                    const _dn = [];
+                    for (const id of _ids) for (const t of (photoNotes[String(id)] || [])) if (!_dn.includes(t)) _dn.push(t);
+                    if (_dn.length) {
+                        sys += '\n\n【当天的注记】（这几张都是 ' + _day + ' 拍的，注记要合起来看）\n'
+                            + _dn.slice(0, 5).map((x) => '· ' + x).join('\n');
+                        log('[注记] 同一天聚合 ' + _dn.length + ' 条（' + _day + '）');
+                    }
+                } catch (e2) { /* 聚合失败不影响回答 */ }
             }
         }
     } catch (e) { /* 注记检索失败不影响回答 */ }
