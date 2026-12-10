@@ -196,4 +196,24 @@ function takeRoundTicket() {
 }
 function resetStickerRound() { roundTicketUsed = false; }
 
-module.exports = { STICKERS, STICKER_FILES, STICKER_LISTING, resolveSticker, matchSticker, takeRoundTicket, resetStickerRound };
+// [tag 通道] DS 自己判断场景，只负责"给类别"，具体哪张随机
+// 分类表：~/Desktop/QA/sticker_tags.json（133 张 → greet/ack/dumb/comfort/praise/funny/cheer/neutral）
+let TAG_MAP = null;
+function loadTags() {
+    if (TAG_MAP) return TAG_MAP;
+    try {
+        const fs = require('fs');
+        const p = '/Users/rm002/Desktop/QA/sticker_tags.json';
+        TAG_MAP = JSON.parse(fs.readFileSync(p, 'utf8'));
+    } catch (e) { TAG_MAP = {}; }
+    return TAG_MAP;
+}
+function pickByTag(tag) {
+    const m = loadTags();
+    const pool = Object.keys(m).filter((k) => m[k] === tag);
+    if (!pool.length) return null;
+    const f = pool[Math.floor(Math.random() * pool.length)];
+    const r = resolveSticker(f);
+    return r.fp || null;
+}
+module.exports = { STICKERS, STICKER_FILES, STICKER_LISTING, resolveSticker, matchSticker, takeRoundTicket, resetStickerRound, pickByTag };
