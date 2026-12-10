@@ -163,7 +163,8 @@ const VIBES = [
 ];
 
 // 控制发不发的概率：不是每次情绪都配图，配多了就成了表情包轰炸
-const STICKER_RATE = Number(process.env.STW_STICKER_RATE ?? '0.35');
+// 49 轮出 15 张（30%）太密了，降到 0.18；随机兜底再乘 0.55 约 10%
+const STICKER_RATE = Number(process.env.STW_STICKER_RATE ?? '0.18');
 const STICKER_OFF = process.env.STW_STICKER === '0';   // 测试时关掉，保证可复现
 
 function matchSticker(replyText, userInput) {
@@ -218,7 +219,8 @@ function pickByTag(tag) {
     const pool = Object.keys(m).filter((k) => m[k] === tag);
     if (!pool.length) return null;
     const f = pool[Math.floor(Math.random() * pool.length)];
-    const r = resolveSticker(f);
-    return r.fp || null;
+    // 这里拿到的是文件名（"01_嗨！来啦.png"），不是 STICKERS 的语义键，
+    // 不能走 resolveSticker（它只认 'Hi!' 那一套）——1210 实测：全返回 null，表情一张没发
+    return require('path').join(STICKER_DIR, f);
 }
 module.exports = { STICKERS, STICKER_FILES, STICKER_LISTING, resolveSticker, matchSticker, takeRoundTicket, resetStickerRound, pickByTag };
