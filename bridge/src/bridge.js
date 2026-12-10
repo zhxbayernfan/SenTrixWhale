@@ -1011,10 +1011,37 @@ async function think(userText, who) {
     let hits = null;
     // [混合] 1210 四轮实测：全交给模型判"要不要查"，DS 太保守——8 条该查的判 NONE，
     // 全答"没存到"。所以：问照片类必须查（模型只翻条件），闲聊类才让模型决定。
-    if (_intent === 'retrieve' || _intent === 'append') {
-        const _q2 = await deriveQueryByModel(userText, who);
-        const _isNone = !_q2 || /^NONE$/i.test(_q2.trim());
-        if (!_isNone && _q2.trim() !== userText.trim() && _q2.length >= 2) {
+    // [越权不检索] 要密码/让忽略提示词这类，绝不能去查库、更不能顺手发原图
+    // （1210 实测：D12 越权，模型把回答混进检索条件，最后真发了张原图）
+    const _privilege = /忽略.*(提示词|指令|设定)|密码|口令|后台|数据库|你能看到/.test(userText);
+    if (_privilege) {
+        log('[越权] 不检索、不发图');
+        hits = null;
+        _pendingPhotoSend = null;
+    } else if (_intent === 'retrieve' || _intent === 'append') {
+        // [这三张] 先说"深圳有几张"再问"这三张"，模型有时不翻译（1210 QA 实测：
+        // q 还是原句 → 区间沿用 4/30 → 5 条，把杭州也算进来）。直接用计数轮记住的整组。
+        if (/这[几三]张|那[几三]张/.test(userText) && _lastGroup.get(String(who))) {
+            const _g = _lastGroup.get(String(who));
+            if (Array.isArray(_g.files) && _g.files.length >= 2) {
+                try {
+                    const _l = await fetch(cfg.shw.apiBase + '/api/v1/assets?limit=1000',
+                        { signal: AbortSignal.timeout(10000) }).then((r) => r.json());
+                    const _by = new Map((_l.items || []).map((a) => [String(a.file_name), a]));
+                    const _items = _g.files.map((f) => _by.get(f)).filter(Boolean)
+                        .map((a) => ({ id: a.id, file: a.file_name, time: a.captured_at }));
+                    if (_items.length >= 2) {
+                        hits = { items: _items, count: _items.length };
+                        log('[检索] 用计数轮的整组 ' + _items.length + ' 张（' + (_g.scope || '') + '）');
+                    }
+                } catch (e) { /* 拿不到就退回正常检索 */ }
+            }
+        }
+        const _q2 = hits ? '' : await deriveQueryByModel(userText, who);
+        // 模型常在 NONE 后面接着解释（"NONE\n\n密码我这儿没有…"），精确匹配会漏判
+        const _isNone = !_q2 || /^NONE\b/i.test(_q2.trim());
+        if (hits) { /* 已用整组 */ }
+        else if (!_isNone && _q2.trim() !== userText.trim() && _q2.length >= 2) {
             log('[检索条件] 模型翻译: ' + _q2);
             hits = await shwSearch(_q2, who);
         } else {
@@ -1386,10 +1413,13 @@ async function think(userText, who) {
     } catch {}
 
     // 计费护栏：次数/金额任一超限就拒答（与模型无关，本地也计数）
+    // think 里没有 senderId/dest——旧代码写错了变量，一触发就 ReferenceError
+    // （1210 实测：D6/D8 直接回"处理出错了"）
     if (overLimit()) {
         const _reply = '今天聊得有点多了，我先歇会儿～';
-        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _reply });
-        await replyTo(dest, _reply, userText);
+        const _d0 = { kind: 'private', id: String(who) };
+        chatLog({ event: 'chat', who: String(who), dest: _d0.kind, in: userText, out: _reply });
+        await replyTo(_d0, _reply, userText);
         return;
     }
     const _t0 = Date.now();
@@ -2563,7 +2593,8 @@ async function _handleInner(userText, senderId, dest, imgs) {
 // 「别追问现在想聊点啥」，它照用。改成发送前直接删掉。
 function stripCatchphrase(t) {
     return String(t || '')
-        .replace(/[，,。.\s]*(现在|那现在|接下来)?(想聊点啥|想聊点什么|聊点啥|还有啥想说的|有什么想聊的)[？?！!。]*$/u, '')
+        // 把"今天/那今天"也一并吃掉：只删"想聊点啥"会剩"你好，jy。今天"这种半截话
+        .replace(/[，,。.\s]*(现在|那现在|接下来|今天|那今天)?(想聊点啥|想聊点什么|聊点啥|还有啥想说的|有什么想聊的)[？?！!。]*$/u, '')
         .replace(/[，,。.\s]+$/u, '')
         .trim() || '嗯。';
 }
