@@ -961,6 +961,44 @@ function filterSurrogates(str) {
               .replace(/[^\u0000-\u007F\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/g, '');
 }
 
+// [模型决定检索] 指代类问题（"这三张/那张/上回说的"）不能靠代码猜，
+// 让模型看这个用户自己的历史，把"指什么"翻译成检索条件（1210 用户定：
+// 代码写死必撞墙——这次深圳，下次上海/别的日期怎么办）
+async function deriveQueryByModel(userText, who) {
+    try {
+        const hist = getHistory(who) || [];
+        const sys = '你是检索决策器。先判断用户这句话需不需要去照片库里查，再给条件。\n'
+            + '规则：\n'
+            + '1) 判断"不需要查"就只输出 NONE。这类只有：打招呼、问你是谁/你能做什么/你叫什么、'
+            + '问能不能传照片、开玩笑、道谢、闲聊、让你别的事。\n'
+            + '   注意：只要话里问到"照片/图片/几张/多少张/哪天/哪年/谁/干了什么/吃的什么/'
+            + '在哪里/原图/注记里的事"，就是要查库——绝不能输出 NONE；\n'
+            + '2) 需要查照片/记忆时，输出一行检索条件：关键词 + 日期(YYYY-MM-DD) + 地点，'
+            + '只输出条件，不解释。即使不知道日期/地点也要输出关键词（比如"深圳 几张照片"）；\n'
+            + '3) 用户说"这三张/这几张/那几张"——指历史里最近一次回答"一共 N 张"的那一组，'
+            + '把那一组的日期地点提出来；\n'
+            + '4) "这张/那张/刚才那张"——指历史里最近一轮真正聊到的那张；\n'
+            + '例1：问"你好"→ NONE\n'
+            + '例2：问"你是谁"→ NONE\n'
+            + '例3：历史刚问"25年4月30日在深圳有几张"答"3 张"，用户说"这三张随便一张"→ 深圳 2025-04-30\n'
+            + '例4：问"一七年在德国拍的照片"→ 德国 2017-01-01';
+        const _m = activeModel();
+        const body = {
+            model: _m.model, max_tokens: 60, temperature: 0,
+            messages: [{ role: 'system', content: sys }, ...hist.slice(-6), { role: 'user', content: userText }],
+        };
+        const r = await fetch(String(_m.baseUrl).replace(/\/$/, '') + '/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + _m.apiKey },
+            body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+        });
+        if (!r.ok) return '';
+        const j = await r.json();
+        const c = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+        return String(c || '').trim().replace(/^["'「]|["'」]$/g, '').slice(0, 80);
+    } catch (e) { log('[检索条件] 模型翻译失败: ' + e.message); return ''; }
+}
+
 async function think(userText, who) {
     log('[think] 开始处理: ' + userText.slice(0,30) + ' from: ' + who);
     loadDaily();
@@ -969,13 +1007,42 @@ async function think(userText, who) {
     log('[think] 今日累计调用: ' + daily.calls);
     // SHW检索优先(记忆大坝): 检索到的证据作为回答依据; 未启用/未命中则落回本地记忆
     // [按意图检索] 聊天/越权类不查照片——昨晚实测她收到什么都去检索（1204）
-    const _intent = classifyIntent(userText);
+    const _intent = classifyIntent(userText);   // 只用于记录/兜底，不再决定查不查
     let hits = null;
+    // [混合] 1210 四轮实测：全交给模型判"要不要查"，DS 太保守——8 条该查的判 NONE，
+    // 全答"没存到"。所以：问照片类必须查（模型只翻条件），闲聊类才让模型决定。
     if (_intent === 'retrieve' || _intent === 'append') {
-        hits = await shwSearch(userText, who);
+        const _q2 = await deriveQueryByModel(userText, who);
+        const _isNone = !_q2 || /^NONE$/i.test(_q2.trim());
+        if (!_isNone && _q2.trim() !== userText.trim() && _q2.length >= 2) {
+            log('[检索条件] 模型翻译: ' + _q2);
+            hits = await shwSearch(_q2, who);
+        } else {
+            hits = await shwSearch(userText, who);   // 该查的照查，不赌模型判断
+        }
     } else {
-        log('[意图] ' + _intent + '，跳过检索: ' + String(userText).slice(0, 24));
+        const _q3 = await deriveQueryByModel(userText, who);
+        const _isNone3 = !_q3 || /^NONE$/i.test(_q3.trim());
+        if (_isNone3) {
+            log('[检索] 闲聊类，模型判定不查库');
+            hits = null;
+        } else {
+            log('[检索条件] 闲聊类但模型要查: ' + _q3);
+            hits = await shwSearch(_q3.trim() !== userText.trim() ? _q3 : userText, who);
+        }
     }
+    // [科目过滤] "小学语文老师"只留语文那张。检索会把"老师/合影"两张都带进来，
+    // 1210 实测：问语文老师 hit2（语文+数学两张），模型把数学那张也说了
+    try {
+        const _subj = /语文/.test(userText) ? '语文' : (/数学/.test(userText) ? '数学' : '');
+        if (_subj && hits && Array.isArray(hits.items) && hits.items.length > 1) {
+            const _f = hits.items.filter((x) => {
+                const blob = `${x.desc || ''} ${(x.people || []).join(' ')} ${(photoNotes[String(x.id)] || []).join(' ')}`;
+                return blob.includes(_subj);
+            });
+            if (_f.length) { hits.items = _f; hits.count = _f.length; log('[科目] 过滤到 ' + _f.length + ' 张（' + _subj + '）'); }
+        }
+    } catch (e) { /* 过滤失败不影响回答 */ }
     // [本人优先] 谁问就先给谁的照片：zyn 问"4 月底的照片"，先给她和妹夫那张，
     // 而不是同一天哥哥在深圳拍的那张。
     try {
@@ -1232,6 +1299,9 @@ async function think(userText, who) {
         + '\n\n【证据优先】'
         + '\n· 【记忆证据】里有东西就正常答（谁/在哪/什么时候），不要先来一句"帮不上"。'
         + '\n· 【照片注记】是这张照片的事实，优先于画面描述；用户这次说的又优先于旧注记。'
+        + '\n· 【别扯别的照片】回答"能不能 XX""你是谁"这类问题时，只回答问题本身，'
+        + '不要主动列举库里的照片——用户没问哪张，就别把证据里的照片抖出来。'
+        + '\n· 【小鲸是你的名字】"小鲸"是你自己的名字，不是用户的名字。用户叫你小鲸，不代表用户叫小鲸。'
         + '\n· 【读注记】回答和照片有关的问题前，先仔细看一遍【照片注记】和【相关注记】——'
         + '人名、科目、事件、关系常只写在注记里，画面描述里没有。注记里写了的，就照它答，'
         + '不要说"没存到"或"没写"；注记里没写的，才说不知道。'
@@ -1297,12 +1367,21 @@ async function think(userText, who) {
         // 只记这一轮"真正说到"的那一张（检索第一条）。记 top3 会把同一次检索里
         // 顺带命中的别的照片也记进来，几轮之后指代就乱了（1120 实测）。
         const _isRefQ = /这几张|这三张|那几张|哪张是|哪一个是|最早|最晚/.test(userText);
-        const _hitTop = (!_isRefQ && hits && hits.items || []).filter((x) => x && x.id).slice(0, 1)
+        // 计数类问题（"深圳有几张"）命中的是一整组，要整组记住——只记 top1 的话，
+        // 下一句"这三张"就凑不齐（1210 实测：Q21 深圳 3 张只存了 1 张，Q23 指代失败去全库捞了 5 张）
+        const _isCountQ = /几张|多少张|有几/.test(userText);
+        const _takeN = _isCountQ ? 3 : 1;
+        const _hitTop = (!_isRefQ && hits && hits.items || []).filter((x) => x && x.id).slice(0, _takeN)
             .map((x) => ({ id: x.id, time: x.time, desc: x.desc || '', place: x.place || '' }));
         if (_hitTop.length) {
             const prev = _recentPhotos.get(String(who)) || [];
             const merged = [..._hitTop, ...prev.filter((p) => !_hitTop.some((h) => h.id === p.id))].slice(0, 5);
             _recentPhotos.set(String(who), merged);
+            if (_isCountQ) {
+                const _d0 = String((hits.items[0] || {}).time || '').slice(0, 10);
+                _lastGroup.set(String(who), { date: _d0, items: hits.items.slice(0, 5) });
+                log('[最近] 记整组 ' + hits.items.length + ' 张（' + _d0 + '）');
+            }
         }
     } catch {}
 
@@ -1591,6 +1670,9 @@ function classifyIntent(text) {
     // [身份不检索] "你是谁/我是谁/我哥是谁/你叫什么"是对话，不用翻照片
     // （1210 实测：问"你是谁"走了检索，prompt 里塞了一堆无关证据）
     if (/^(你是谁|我是谁|你叫什么|你叫啥|我哥是谁|我弟是谁|我姐是谁|我妹是谁)[？?]*$/.test(t.trim())) return 'chat';
+    // [能力询问不检索] "我能传照片进来吗""你能存图吗"是在问功能，不是找某张照片
+    // （1210 实测：D11 检索到 12 条，回复里开始报照片内容）
+    if (/能(不能)?(传|存|发|收).{0,4}(照片|图片|图)|支持.{0,4}(传|存|发)/.test(t)) return 'chat';
     if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|月底|月末|最后一天|不止今年|全部/.test(t)) return 'retrieve';
     if (/对了|还有|另外|补充|顺便|那天|当时|刚才说|之前说/.test(t)) return 'append';
     return 'chat';
@@ -1885,6 +1967,8 @@ const _topicPhoto = new Map();
 // 每次重新检索会搜到别的照片（1120 实测：问"这三张里最早的是哪张"，搜回来的是
 // 商场电梯和博物馆），所以得记住刚才聊的是哪几张。
 const _recentPhotos = new Map();   // senderId -> [{id, time, desc}]
+const _lastGroup = new Map();      // senderId -> {date, items}：最近一次"几张"命中的整组
+
 // [随聊注入] 用户聊照片时顺口说的照片外的事（"那天去看了一场比赛"），记到这张照片上。
 // 存在 bridge 侧，不进 SHW——照片外的信息（当时发生了什么）SHW 的观察字段装不下。
 // 远景：重复信息怎么去重、要不要写回 SHW，后续再说；这里先做"记得住、下次聊得到"。
@@ -1992,6 +2076,12 @@ async function _handleInner(userText, senderId, dest, imgs) {
         const _where = _scope ? `《${_scope}》` : '';
         // 跨年计数时不出年份（用户只说"4月30日"）
         const _when = _tr ? (_monthDay ? _tr.label.replace(/^\d{4}年/, '') : _tr.label) : '';
+        // [记住整组] 计数轮不经过 think，这里把"哪天/哪个城市/哪几张"记下来，
+        // 下一句"这三张"才有上下文可用（1210 实测：Q21 深圳 3 张没记住，
+        // Q23"这三张"去检索 4/30 全库 5 张，把杭州那张也发了）
+        if (n > 0 && Array.isArray(_r.files) && _r.files.length) {
+            _lastGroup.set(String(senderId), { date: _date || _monthDay || '', scope: _scope || '', files: _r.files.slice(0, 6) });
+        }
         let reply = n > 0 ? `${_when}${_where}一共 ${n} 张` : `${_when}${_where}这个我没存到`;
         if (_person && n === 0) reply = `${_when}${_where}没找到有${personLabel(_person, _me && _me.name)}的照片`;
         chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: reply });
@@ -2336,9 +2426,61 @@ async function _handleInner(userText, senderId, dest, imgs) {
         if (noteWorthy(userText)) {
             try {
                 let _tr2 = timeRangeOf(userText);
+                // [不沿用上一轮日期] "那天我和她去逛街买喜茶"没有日期，沿用上一轮会把
+                // 喜茶挂到 4/30 那五张杭州/深圳照片上（1210 实测：D30 挂到 5 张）。
+                // 没日期就按内容检索（"喜茶"→ 260430 奶茶那张）。
+                let _contentHits = null;
+                // [先看刚聊过的那张] "对，那天我们去看比赛"是接着上一轮的德国照片说的，
+                // 直接挂它最稳；语义检索会跑到白肠/别的地方（1210 实测）
                 if (!_tr2) {
-                    const _lt = _lastTimeOf.get(String(senderId));
-                    if (_lt && Date.now() - _lt.at < 10 * 60 * 1000) _tr2 = _lt.tr;
+                    const _rp = (_recentPhotos.get(String(senderId)) || [])[0];
+                    if (_rp && _rp.id && addNote(_rp.id, userText)) {
+                        log('[备注] 无日期挂到刚聊过的那张: ' + (_rp.file || _rp.id));
+                        chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText,
+                                  out: '挂到 1 张', note: true, photos: [_rp.file || _rp.id] });
+                        await replyTo(dest, '记下了 🐳 这事我记在那张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
+                        return;
+                    }
+                }
+                if (!_tr2) {
+                    try {
+                        _contentHits = await shwSearch(userText, senderId);
+                        if (_contentHits && Array.isArray(_contentHits.items) && _contentHits.items.length) {
+                            const _list0 = await fetch(cfg.shw.apiBase + '/api/v1/assets?limit=1000',
+                                { signal: AbortSignal.timeout(10000) }).then((r) => r.json());
+                            const _by0 = new Map((_list0.items || []).map((a) => [String(a.file_name), a]));
+                            let _n0 = 0;
+                            const _names0 = [];
+                            // 只挂最相关的 1 张，且要"描述对得上"才挂——语义检索会把
+                            // "逛街/买杯喝的"拉到商场、餐馆上（1210 实测：喜茶挂到 06-04 商场）
+                            // 比赛优先于吃饭：讲"去看比赛，赛后吃了烧烤"时，主事件是球场那张，
+                            // 挂到白肠那张就错了（1210 实测）
+                            const _kw = /比赛|看球|球场|体育场/.test(userText) ? /球场|体育场|比赛|球|安联|arena/i
+                                : /喜茶|奶茶|饮料|咖啡|杯子|喝/.test(userText) ? /饮料|奶茶|咖啡|杯|喝|茶/
+                                    : /吃|饭|菜|烧烤|面条/.test(userText) ? /吃|饭|菜|烧烤|面|餐|香肠|猪肘/
+                                        : null;
+                            // 从前 5 条里挑第一条"描述对得上"的（语义第 1 名经常是商场/餐馆，
+                            // 真正那杯喜茶排在第 3-5 位）
+                            let _picked = null;
+                            for (const it of _contentHits.items.slice(0, 5)) {
+                                const blob = String(it.desc || '') + ' ' + String((it.people || []).join(' ')) + ' ' + String(it.place || '');
+                                if (!_kw || _kw.test(blob)) { _picked = it; break; }
+                            }
+                            if (_picked) {
+                                const a = _by0.get(_picked.file);
+                                if (a && addNote(a.id, userText)) { _n0 = 1; _names0.push(a.file_name); }
+                            } else {
+                                log('[备注] 前 5 条都不匹配，不挂');
+                            }
+                            if (_n0) {
+                                log('[备注] 无日期按内容挂到 ' + _n0 + ' 张: ' + _names0.join(', '));
+                                chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText,
+                                          out: '挂到 ' + _n0 + ' 张', note: true, photos: _names0 });
+                                await replyTo(dest, '记下了 🐳 这事我记在那张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
+                                return;
+                            }
+                        }
+                    } catch (e) { log('[备注] 内容定位失败: ' + e.message); }
                 }
                 if (_tr2) {
                     const _day = String(_tr2.from).slice(0, 10);
@@ -2371,6 +2513,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                             log('[备注] 按日期挂到 ' + _day + ' 共 ' + _hitN + ' 张: ' + _hitNames.join(', ') + ' | ' + userText.slice(0, 40));
                             chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText,
                                       out: '挂到 ' + _hitN + ' 张', note: true, photos: _hitNames });
+                            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: '记下了 🐳 这事我记在那天那几张照片上了，下回聊到能想起来。' });
                             await replyTo(dest, '记下了 \ud83d\udc33 这事我记在那天那几张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
                             return;
                         }

@@ -186,7 +186,9 @@ function matchSticker(replyText, userInput) {
     // [随机池只留中性] 强情绪（晚安/抱紧/对不起/晕/哭/生气/冲）必须由语义触发，
     // 随手抽到会显得莫名其妙（1210 实测：答"有没有宋老师照片"配了张"晚安好梦"）
     if (Math.random() > STICKER_RATE * 0.55) return null;
-    const STRONG_EMO = /晚安|睡了|抱紧|贴贴|对不起|道歉|委屈|晕|哭|生气|别惹我|冲冲|开干|万岁|欢呼|庆祝/;
+    // 随机池只留"通用、好搭"的；万圣节/雪人/MBTI 职业装这些有具体画面，
+    // 随手抽会很突兀（1210 实测：德国球场照片配了张"抱雪人"）
+    const STRONG_EMO = /晚安|睡了|抱紧|贴贴|对不起|道歉|委屈|晕|哭|生气|别惹我|冲冲|开干|万岁|欢呼|庆祝|万圣节|雪人|雪|ENFJ|ENFP|ENTJ|ENTP|ESFJ|ESFP|ESTJ|ESTP|INFJ|INFP|INTJ|INTP|ISFJ|ISFP|ISTJ|ISTP|墨镜|审判/;
     const all = Object.keys(STICKER_FILES).filter((k) => !STRONG_EMO.test(k));
     if (!all.length) return null;
     const f = STICKER_FILES[all[Math.floor(Math.random() * all.length)]];
