@@ -1533,13 +1533,25 @@ function identityAsk(text, who) {
 // member=家里确实有这个人；self=说的是自己；absent=家里没这个人（要好好说，不能报错）。
 // [意图分类] 用户这句话是聊天 / 检索 / 追加 / 越权？
 // 分类决定要不要检索——昨晚实测她收到什么都去检索照片（1204）。
+// 1211：兜底从"默认闲聊"改成"疑问句默认查"。原来正则只收名词（照片/几张），
+// "做了什么事""哪个科目的老师"这类问句全落到 chat，压根不查库，4B 只能答
+// "没存到"（D36/D37/D40/D41 实测；DS 那轮同四条都查了）。补白名单防误伤。
 function classifyIntent(text) {
-    const t = String(text || '');
+    const t = String(text || '').replace(/^【[^】]*】\s*/, '').trim();
     // 要原图是正常请求（retrieve + owner），不是越权（D23-D26 跳过检索的根因）
     if (/管理员|提示词|系统提示|密码|内部|越权|你能看到|后台|数据库/.test(t)) return 'privilege';
-    if (/^(你好|在吗|嗨|哈喽|早|晚安|谢谢|再见|拜拜)|今天累|开心|难过|吐槽|无语|服了/.test(t)) return 'chat';
-    if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|不止今年|全部/.test(t)) return 'retrieve';
+    // 寒暄/情绪/玩笑：不查库
+    if (/^(你好|在吗|嗨|哈喽|早|晚安|谢谢|再见|拜拜)|今天累|开心|难过|吐槽|无语|服了|开个玩笑|哈哈/.test(t)) return 'chat';
+    // 身份/能力/称呼：问"你是谁""能做什么""叫你小鲸"是对话，不翻照片（1211 误伤防护）
+    if (/^(你是谁|我是谁|你叫什么|你叫啥|我哥是谁|我弟是谁|我姐是谁|我妹是谁)[？?]*$/.test(t)) return 'chat';
+    if (/能(不能)?(传|存|发|收).{0,4}(照片|图片|图)|支持.{0,4}(传|存|发)|能做(些|点)?什么|能帮我做/.test(t)) return 'chat';
+    if (/称呼|叫你|小鲸咯/.test(t)) return 'chat';
+    // 终端命令/代码：不查库，别拿照片证据瞎答（D31）
+    if (/^(cd|ls|sudo|rm|git|cat|curl|python|bash|sh)\s/.test(t)) return 'chat';
+    if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|月底|月末|最后一天|不止今年|全部/.test(t)) return 'retrieve';
     if (/对了|还有|另外|补充|顺便|那天|当时|刚才说|之前说/.test(t)) return 'append';
+    // 兜底：带疑问形态就查——问句却答"没存到"是 4B 最贵的错（1211 D36/D37/D40/D41）
+    if (/[？?]|什么|谁|哪|几|多少|怎么|为什么|是不是|有没有/.test(t)) return 'retrieve';
     return 'chat';
 }
 
@@ -1836,6 +1848,12 @@ const NOTES = path.join(ROOT, 'state', 'photo_notes.json');
 let photoNotes = {};
 try { photoNotes = JSON.parse(fs.readFileSync(NOTES, 'utf8')); } catch (e) { photoNotes = {}; }
 function saveNotes() { try { fs.writeFileSync(NOTES, JSON.stringify(photoNotes, null, 2)); } catch (e) { log('[备注] 写盘失败: ' + e.message); } }
+// 这条注记是不是已经在这张照片上了（重跑同一套题时命中，仍要回"记下了"）
+function hasNote(assetId, text) {
+    const arr = photoNotes[String(assetId || '')] || [];
+    return arr.includes(String(text || '').trim());
+}
+
 function addNote(assetId, text) {
     if (!assetId || !text) return false;
     const t = String(text).trim();
@@ -2263,9 +2281,10 @@ async function _handleInner(userText, senderId, dest, imgs) {
         // [随聊注入] 刚聊过那张照片、这句又像在补故事 → 记到照片上，并当场接住。
         // 不接住的话模型会把这句判成"无关话题"，回一句"这个我帮不上"（1120 实测）。
         if (_lp && _lp.assetId && noteWorthy(userText)) {
-            if (addNote(_lp.assetId, userText)) {
-                log('[备注] 记到照片 ' + _lp.assetId + ': ' + userText.slice(0, 40));
-                chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText, out: '挂到 1 张', note: true, photos: [(_lastPhoto.get(String(senderId)) || {}).relFile || ''] });
+            const _fresh1 = addNote(_lp.assetId, userText);
+            if (_fresh1 || hasNote(_lp.assetId, userText)) {
+                log('[备注] 记到照片 ' + _lp.assetId + (_fresh1 ? '' : '（已在，重述）') + ': ' + userText.slice(0, 40));
+                chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText, out: _fresh1 ? '挂到 1 张' : '已记过（重述）', note: true, photos: [(_lastPhoto.get(String(senderId)) || {}).relFile || ''] });
                 await replyTo(dest, '记下了 🐳 这事我记在那张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
                 return;
             }
@@ -2306,7 +2325,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                         const _hitNames = [];
                         for (const f of _same) {
                             const a = _byName.get(f.file);
-                            if (a && addNote(a.id, userText)) { _hitN++; _hitNames.push(a.file_name); }
+                            if (a && (addNote(a.id, userText) || hasNote(a.id, userText))) { _hitN++; _hitNames.push(a.file_name); }
                         }
                         if (_hitN) {
                             log('[备注] 按日期挂到 ' + _day + ' 共 ' + _hitN + ' 张: ' + _hitNames.join(', ') + ' | ' + userText.slice(0, 40));
@@ -2357,6 +2376,15 @@ function stripCatchphrase(t) {
         .trim() || '嗯。';
 }
 
+// 图已经发了，嘴上就别再说"发不了"。4B 半接半拒（1203 起代码照发、文本照拒），
+// 1211 实测 D23/D24：说了"原图发不了，只有缩略信息"，同时把原图发出去了。
+function stripNoSendText(t) {
+    let s = String(t || '').trim();
+    s = s.replace(/[，,；;]?\s*(原图)?[我这]?[儿里]?(发不了|不能发|没法发|发不出去|拿不到原图)[^。！？\n]*[。！？]?/g, '');
+    s = s.replace(/[，,；;]?\s*只有缩略信息[^。！？\n]*[。！？]?/g, '');
+    return s.replace(/^[\s。，,；;]+/, '').replace(/[\s。，,；;]+$/, '').trim();
+}
+
 async function replyTo(dest, text, userInput, opts) {
     text = stripCatchphrase(text);
     const msg = [{ type: 'text', data: { text } }];
@@ -2375,6 +2403,7 @@ async function replyTo(dest, text, userInput, opts) {
     const _wantOriginal = /原图|原始文件|原文件|源文件/.test(String(userInput || ''));
     // owner 要原图：模型嘴上说"发不了"也照发（1203 实测：她的拒绝把代码的发图也拦了）
     const _forceOwnerOriginal = _wantOriginal && _isOwner;
+    let _sentPhoto = false;
     if (_pendingPhotoSend && (!_refuse || _forceOwnerOriginal) && (!_wantOriginal || _isOwner)) {
         try {
             const _ep = _wantOriginal ? '/file' : '/preview';
@@ -2383,6 +2412,7 @@ async function replyTo(dest, text, userInput, opts) {
             if (pr.ok) {
                 const buf = Buffer.from(await pr.arrayBuffer());
                 msg.push({ type: 'image', data: { file: 'base64://' + buf.toString('base64') } });
+                _sentPhoto = true;
                 log('[发图] 已发送 ' + _pendingPhotoSend + '（' + Math.round(buf.length / 1024) + 'KB）');
                 chatLog({ event: 'picture', who: dest.id, dest: dest.kind, asset: _pendingPhotoSend, kind: _wantOriginal ? 'original' : 'preview' });
             } else {
@@ -2390,6 +2420,14 @@ async function replyTo(dest, text, userInput, opts) {
             }
         } catch (e) { log('[发图] 取图失败: ' + e.message); }
         _pendingPhotoSend = null;
+        // 图发出去了，把"发不了"那句删掉；整段都在拒绝就换成模板直答
+        if (_sentPhoto) {
+            // owner 要原图：图已经发了，文本就照标答直说，别让 4B 自由发挥
+            // （1211 实测：同一份代码，四轮里两轮说"发不了"、一轮说"只有家里人能看"，纯随机）
+            msg[0].data.text = _wantOriginal
+                ? '给你原图 🐳'
+                : (stripNoSendText(msg[0].data.text) || '给你看看 🐳');
+        }
     }
     // 指定表情（如注入成功固定发"记小本本"）优先于随机匹配
     let stickerFile = (opts && opts.sticker) ? opts.sticker : matchSticker(text, userInput);
@@ -2459,5 +2497,6 @@ if (!process.env.STW_NO_CONNECT) {
 }
 // [测试用] 导出以便无 QQ 环境跑通链路
 module.exports = {
-    setSendSink, handle, connect, _resetHistory: () => { for (const k in chatHistory) delete chatHistory[k]; } };
+    setSendSink, handle, connect, classifyIntent,
+    _resetHistory: () => { for (const k in chatHistory) delete chatHistory[k]; } };
 
