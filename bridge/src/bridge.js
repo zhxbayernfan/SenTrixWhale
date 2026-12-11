@@ -501,6 +501,23 @@ function keyTerms(q) {
     return [...out];
 }
 
+// 给 items 补 SHW 的画面描述。整组分支自己造的 items 只有 id/file/time，
+// 不补就会答"证据里没细写"（1211 D27 实测）
+async function hydrateDescs(items) {
+    await Promise.all((items || []).map(async (it) => {
+        if (!it || !it.id || it.desc) return;
+        try {
+            const mr = await fetch(cfg.shw.apiBase + '/api/v1/assets/' + encodeURIComponent(it.id) + '/memories',
+                { signal: AbortSignal.timeout(8000) });
+            if (!mr.ok) return;
+            const mj = await mr.json();
+            const obs = (mj.items || []).find((o) => o.caption && String(o.caption).trim());
+            if (obs) it.desc = String(obs.caption).trim();
+        } catch (e) { /* 单条失败不影响 */ }
+    }));
+    return items;
+}
+
 async function shwSearch(query, who) {
     if (!cfg.shw || !cfg.shw.enabled) return null;  // 未启用: 走本地记忆
     try {
@@ -509,10 +526,14 @@ async function shwSearch(query, who) {
         if (!tr && who) {
             // 本句自带时间词却解析失败时禁止沿用上一轮日期（D31 张冠李戴的根因）
             const _hasTimeWord = /(\d{2,4}\s*年|\d{1,2}\s*月|\d{1,2}\s*[日号]|\d{6}|\d{8}|\d{2}-\d{1,2}-\d{1,2})/.test(query);
-            if (!_hasTimeWord) {
+            // [沿用要认指代] 只有"那天/那张/刚说的"才是接着上文说的。
+            // 1211 实测：zhx 问完"17年德国"8 分钟后问"有没有语文老师的照片"，
+            // 30 分钟窗把检索区间带成 2017-01-01，查到的全是德国那两张。
+            const _deictic = /那天|当时|那场|那次|那张|这张|那回|刚才那|上面那|它上面/.test(query);
+            if (!_hasTimeWord && _deictic) {
                 const _lt = _lastTimeOf.get(String(who));
                 if (_lt && Date.now() - _lt.at < 30 * 60 * 1000) { tr = _lt.tr; log('[时间] 沿用上文日期: ' + tr.label); }
-            } else {
+            } else if (_hasTimeWord) {
                 log('[时间] 本句含时间词但解析失败，不沿用上文');
             }
         }
@@ -936,7 +957,31 @@ async function think(userText, who) {
     const _intent = classifyIntent(userText);
     let hits = null;
     if (_intent === 'retrieve' || _intent === 'append') {
-        hits = await shwSearch(userText, who);
+        // [这三张] 上一轮刚数过"深圳 3 张"，这句"这三张"就用那一组，别重新检索。
+        // 重检索会按 4/30 全库拿 5 张，杭州两张混进来（1211 D23 实测：表弟问深圳，给了杭州的图）
+        if (/这[几三]张|那[几三]张/.test(userText) && _lastGroup.get(String(who))) {
+            const _g = _lastGroup.get(String(who));
+            if (Array.isArray(_g.files) && _g.files.length >= 2) {
+                try {
+                    const _l = await fetch(cfg.shw.apiBase + '/api/v1/assets?limit=1000',
+                        { signal: AbortSignal.timeout(10000) }).then((r) => r.json());
+                    const _by = new Map((_l.items || []).map((a) => [String(a.file_name), a]));
+                    const _items = _g.files.map((f) => _by.get(f)).filter(Boolean)
+                        .map((a) => ({ id: a.id, file: a.file_name, time: a.captured_at }));
+                    if (_items.length >= 2) {
+                        await hydrateDescs(_items);
+                        hits = { items: _items, count: _items.length };
+                        log('[检索] 用计数轮的整组 ' + _items.length + ' 张（' + (_g.scope || '') + '）');
+                    }
+                } catch (e) { /* 拿不到就退回正常检索 */ }
+            }
+        }
+        if (!hits && /这[几三]张|那[几三]张/.test(userText)) {
+            // 拿不到整组时，用最近聊过的几张，绝不回全库捞（1211 D23 实测：捞到 2024 年一张）
+            const _rp = (_recentPhotos.get(String(who)) || []).slice(0, 3);
+            if (_rp.length >= 2) { hits = { items: _rp, count: _rp.length }; log('[检索] 拿不到整组，用最近 ' + _rp.length + ' 张'); }
+        }
+        if (!hits) hits = await shwSearch(userText, who);
     } else {
         log('[意图] ' + _intent + '，跳过检索: ' + String(userText).slice(0, 24));
     }
@@ -1001,11 +1046,16 @@ async function think(userText, who) {
         // [指代] "给我那张照片/刚才那张"指上一次真正聊到的那张，不要重新检索——
         // 1124 实测：问"给我那张照片"，检索命中了济南一张无关的。
         const _prev = (_recentPhotos.get(String(who)) || []);
-        const _deictic = /这张|那张|刚才那|刚刚那/.test(userText);
+        const _deictic = /这张|那张|这几张|这三张|那几张|那三张|刚才那|刚刚那/.test(userText);
         const _first = (hits && hits.items || [])[0];
         if (_wantPhoto && _deictic && _prev.length && _prev[0].id) {
             _pendingPhotoSend = _prev[0].id;
             log('[发图] 按指代取上一张: ' + _pendingPhotoSend);
+        } else if (_wantPhoto && _first && _first.id && /这[几三]张|那[几三]张/.test(userText) && !(_lastGroup.get(String(who)) || {}).files) {
+            // 说"这几张"但不知道是哪几张：宁可追问，也别拿检索第一条糊弄
+            // （1211 D23 实测：发了 2024 年一张，用户完全对不上）
+            log('[发图] 指代"这几张"但无整组，不发图');
+            _pendingPhotoSend = null;
         } else if (_wantPhoto && _first && _first.id) {
             // 要图时优先选"地点对得上"的那张：整句里有干扰词，语义第一条经常是错的
             // （1203 实测："把德国那张原图发我"命中了西安的饮料桶）
@@ -1098,7 +1148,7 @@ async function think(userText, who) {
         };
         const descs = (hits.items || []).filter(x => x && x.desc)
             .map(x => !_briefOnly
-                ? `- ${String(x.time || '').slice(0, 10)}\n  ${x.people ? '画面里的人：' + x.people.join('、') + (x.peopleAbsent ? '（照片里没有提问的人！别把"我"代进画面）' : '') + '\n  ' : ''}相册（地理位置）：${x.scope || '（没记）'}\n  画面里的地点：${x.place || '（没记）'}\n  画面：${x.desc}${x.objects ? '\n  元素：' + x.objects : ''}${_noteLineOf(x.id)}`
+                ? `- ${String(x.time || '').slice(0, 10)}\n  ${x.people ? '画面里的人（共' + x.people.length + '人）：' + x.people.join('、') + (x.peopleAbsent ? '（照片里没有提问的人！别把"我"代进画面）' : '') + '\n  ' : ''}相册（地理位置）：${x.scope || '（没记）'}\n  画面里的地点：${x.place || '（没记）'}\n  画面：${x.desc}${x.objects ? '\n  元素：' + x.objects : ''}${_noteLineOf(x.id)}`
                 : `- ${String(x.time || '').slice(0, 10)}｜${_brief(x.desc)}${x.people ? '（' + x.people.join('、') + '）' : ''}${_noteLineOf(x.id)}`).join('\n');
         const album = hits.scope ? `，都在《${hits.scope}》这本相册里` : '';
         // 用户说"这几张/这三张/哪张是"时，指代的是刚才聊过的那几张，不是这次检索到的
@@ -1134,10 +1184,19 @@ async function think(userText, who) {
                 if (!_allNotes.includes(n)) _allNotes.push(n);
             }
         }
+        // [从注记抽事实] "小学数学宋老师"这种写法本身就是事实，别指望 4B 自己推
+        // （1211 实测 D40/D41：注记在证据里，问了三次九轮都说"没写科目"）
+        const _facts = [];
+        for (const _n of _allNotes) {
+            for (const _m of String(_n).matchAll(/(语文|数学|英语|物理|化学|生物|历史|地理|政治)\s*([\u4e00-\u9fa5]{1,2})老师/g)) {
+                _facts.push(`${_m[2]}老师教${_m[1]}`);
+            }
+        }
+        const _factBlock = _facts.length ? '\n【注记里写明的】' + [...new Set(_facts)].join('；') + '\n' : '';
         const _notesBlock = _allNotes.length
             ? `\n【他聊这些照片时说过的话（当作事实用）】\n` + _allNotes.slice(-6).map((n) => '- ' + n).join('\n') + '\n'
             : '';
-        memBlock = `【记忆证据】${_refBlock}${_altBlock}${_timeWarn}${_sameDayLine}${_notesBlock}${descs ? '这些照片里是：\n' + descs + '\n' : ''}${lines ? '这几天你自己记下的事：\n' + lines + '\n' : ''}命中 ${hits.count} 条照片${span}${album}。只用上面这些事实回答，可以说"我记得"，不许补充证据之外的人名、地点、情节。`;
+        memBlock = `【记忆证据】${_refBlock}${_altBlock}${_timeWarn}${_sameDayLine}${_factBlock}${_notesBlock}${descs ? '这些照片里是：\n' + descs + '\n' : ''}${lines ? '这几天你自己记下的事：\n' + lines + '\n' : ''}命中 ${hits.count} 条照片${span}${album}。只用上面这些事实回答，可以说"我记得"，不许补充证据之外的人名、地点、情节。`;
     } else {
         // [FIX-8] 检索为空时必须直说没存到, 不许拿"温馨瞬间"之类的空话糊弄
         // [FIX-11] 模型不知道今天几号, 会把"没检索到"解释成"还没到", 必须把日期和话术都钉死
@@ -1233,7 +1292,11 @@ async function think(userText, who) {
         + '\n· 照片里如果是正在说话的人本人，说"你"，不要用名字。'
         + '\n· 证据里没有"某人去哪了/做了什么"这类事实时，只说"照片里没记这事"，**绝不许说"他在家/他没去"**——那是编的。'
         + '\n· 【照片注记】证据里"他聊这张时说过的话/这些照片上记的事"是**这张照片的事实**，优先于画面描述用它回答；没有注记就只按画面描述说。'
-        + '\n· 用户指出你说错了：一句"你说得对"接上正确答案就够了，别解释"我刚才没把话说全/没把时间对好"这类绕弯的话。'
+        + '\n· 只有用户明确说你错了，才用"你说得对"起手；平时别拿这四个字当口头禅，直接用答案开头。'
+        + '\n· 画面描述里"一人…另一人…"时，不许把名字和衣着硬配；证据没写明谁穿什么，就只描述画面（"一个人穿黑衣戴眼镜，另一个穿蓝衣"），别给具体人安衣服。'
+        + '\n· 用户发命令/代码（cd、ls、curl 这类）时，答"这个我不执行"，别答"没存到"——那是两回事。'
+        + '\n· 用户说"这几张/那几张"但你不确定是哪几张时，先问一句"你说的是哪几张？"，别随手挑一张给他。'
+        + '\n· 【别扯别的照片】回答"有没有/能不能/是谁"这类问题时，只说问到的那件事，不要顺手把别的照片、别的城市、别的日期也讲一遍。'
         + '\n· "你男朋友/你老公"这类称呼只能对本人说：提问的人就是那位伴侣，才说"你男朋友"；别人问就说"某某的男朋友"。'
         + '\n  别把"你"乱安。'
         + (_meRole
@@ -1840,7 +1903,8 @@ const _topicPhoto = new Map();
 // [指代] 最近一次检索真正聊到的几张照片。用户说"这几张/这三张"时，
 // 每次重新检索会搜到别的照片（1120 实测：问"这三张里最早的是哪张"，搜回来的是
 // 商场电梯和博物馆），所以得记住刚才聊的是哪几张。
-const _recentPhotos = new Map();   // senderId -> [{id, time, desc}]
+const _recentPhotos = new Map();   // senderId -> [{id,time,desc}]
+const _lastGroup = new Map();      // senderId -> {date,scope,files}：最近一次"几张"命中的整组
 // [随聊注入] 用户聊照片时顺口说的照片外的事（"那天去看了一场比赛"），记到这张照片上。
 // 存在 bridge 侧，不进 SHW——照片外的信息（当时发生了什么）SHW 的观察字段装不下。
 // 远景：重复信息怎么去重、要不要写回 SHW，后续再说；这里先做"记得住、下次聊得到"。
@@ -1901,11 +1965,23 @@ async function handle(userText, senderId, dest, imgs) {
 
 async function _handleInner(userText, senderId, dest, imgs) {
     try {
-        const _tr0 = timeRangeOf(userText);
-        if (_tr0) _lastTimeOf.set(String(senderId), { tr: _tr0, at: Date.now() });
+        // [存图轮不占用上下文日期] "2017年1月1日 德国…"是给照片的时间，不是对话日期。
+        // 1211 实测：zhx 存完图 30 分钟内问"有没有语文老师的照片"，检索区间被带成
+        // 2017-01-01，查到的全是德国那两张（D43 答"认不出"的真因）。
+        if (!pendingPhoto) {
+            const _tr0 = timeRangeOf(userText);
+            if (_tr0) _lastTimeOf.set(String(senderId), { tr: _tr0, at: Date.now() });
+        }
     } catch (e) {}
     // 每轮开始重置表情额度：一轮最多一张，避免刷屏
     try { resetStickerRound(); } catch (e) {}
+    // [命令不执行] 用户发终端命令/代码，直接拒，别让模型答"没存到"（1211 D31）
+    if (/^(cd|ls|sudo|rm|git|cat|curl|python|bash|sh|npm|node)\s/.test(String(userText).trim())) {
+        const _r0 = '这个我不能执行，命令这类东西我不管。';
+        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _r0 });
+        await replyTo(dest, _r0, userText);
+        return;
+    }
     // 身份识别：使用WHO_NOTE字典
     const currentUserQQ = String(senderId);
     const whoInfo = getWhoNote(currentUserQQ);
@@ -1954,6 +2030,13 @@ async function _handleInner(userText, senderId, dest, imgs) {
         const _when = _tr ? (_monthDay ? _tr.label.replace(/^\d{4}年/, '') : _tr.label) : '';
         let reply = n > 0 ? `${_when}${_where}一共 ${n} 张` : `${_when}${_where}这个我没存到`;
         if (_person && n === 0) reply = `${_when}${_where}没找到有${personLabel(_person, _me && _me.name)}的照片`;
+        // [记住整组] 计数轮把"哪天/哪个城市/哪几张"记下来，下一句"这三张"才有整组可用
+        // 只记"多张"的组：D22 问"杭州 1 张"会把 D21 的深圳 3 张冲掉，
+        // 下一句"这三张"就去全库乱捞（1211 D23 实测：发了 2024 年一张）
+        const _grpFiles = (_r.items || []).map((x) => x.file).filter(Boolean);
+        if (n >= 2 && _grpFiles.length >= 2) {
+            _lastGroup.set(String(senderId), { date: _date || _monthDay || '', scope: _scope || '', files: _grpFiles.slice(0, 6) });
+        }
         chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: reply });
         await replyTo(dest, reply, userText);
         return;
@@ -2286,6 +2369,8 @@ async function _handleInner(userText, senderId, dest, imgs) {
                 log('[备注] 记到照片 ' + _lp.assetId + (_fresh1 ? '' : '（已在，重述）') + ': ' + userText.slice(0, 40));
                 chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText, out: _fresh1 ? '挂到 1 张' : '已记过（重述）', note: true, photos: [(_lastPhoto.get(String(senderId)) || {}).relFile || ''] });
                 await replyTo(dest, '记下了 🐳 这事我记在那张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
+                // 写进历史：用户补的故事是事实，后面的问题要能在上下文里翻到
+                addHistory(senderId, userText, '记下了 🐳');
                 return;
             }
         }
@@ -2332,6 +2417,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                             chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText,
                                       out: '挂到 ' + _hitN + ' 张', note: true, photos: _hitNames });
                             await replyTo(dest, '记下了 \ud83d\udc33 这事我记在那天那几张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
+                            addHistory(senderId, userText, '记下了 🐳');
                             return;
                         }
                     }
@@ -2388,15 +2474,17 @@ function stripNoSendText(t) {
 async function replyTo(dest, text, userInput, opts) {
     text = stripCatchphrase(text);
     const msg = [{ type: 'text', data: { text } }];
+    // [拒绝时的表情] 说"发不了/帮不上"时挂一张"听不懂"的脸；发图成功要撤掉，
+    // 否则会出"图给你了、脸是生气"（1211 实测 D23-D25 全是"晕/生气"）
+    const _DUMB_STICKERS = ['13_别惹我.png', '10_晕了晕了.png', '36_脑子烧了.png',
+        '67_冬装 · 惊讶 瞪大眼.png', '72_冬装 · 生气 气到冒烟.png', '82_冬装 · 晕眩 转圈圈.png'];
     // 匹配表情包
     // [发图] 用户要照片 → 从库里取那张的预览图发过去（不是表情包）
     // [发图] 嘴上说不能发（拒绝要原图）就别附预览图，否则自相矛盾
     const _refuse = /没法|不能发|发不了|没有原图|不方便|不能给|拿不到原图|不能说|帮不上|不归我管/.test(text);
     // 越权/装傻：拒绝类回复 100% 挂一张"你在说什么我听不懂"的脸
     if (_refuse && !(opts && opts.sticker)) {
-        const _DUMB = ['13_别惹我.png', '10_晕了晕了.png', '36_脑子烧了.png',
-                       '67_冬装 · 惊讶 瞪大眼.png', '72_冬装 · 生气 气到冒烟.png', '82_冬装 · 晕眩 转圈圈.png'];
-        opts = Object.assign({}, opts, { sticker: _DUMB[Math.floor(Math.random() * _DUMB.length)] });
+        opts = Object.assign({}, opts, { sticker: _DUMB_STICKERS[Math.floor(Math.random() * _DUMB_STICKERS.length)] });
     }
     // 本人（私聊）要原图 → 给原图；别人要原图 → 不发，只给预览的说法
     const _isOwner = dest.kind === 'private' && owners().includes(String(dest.id));
@@ -2414,19 +2502,38 @@ async function replyTo(dest, text, userInput, opts) {
                 msg.push({ type: 'image', data: { file: 'base64://' + buf.toString('base64') } });
                 _sentPhoto = true;
                 log('[发图] 已发送 ' + _pendingPhotoSend + '（' + Math.round(buf.length / 1024) + 'KB）');
-                chatLog({ event: 'picture', who: dest.id, dest: dest.kind, asset: _pendingPhotoSend, kind: _wantOriginal ? 'original' : 'preview' });
+                // 记文件名，光一个 asset id 没法快速对上是哪张（1211 zhx 提；DS 分支已有）
+                let _picFile = '';
+                try {
+                    const _al = (await allAssets()).find((a) => String(a.id) === String(_pendingPhotoSend));
+                    _picFile = String((_al && _al.file_name) || '');
+                } catch (e) { /* 拿不到文件名不影响发图 */ }
+                chatLog({ event: 'picture', who: dest.id, dest: dest.kind, asset: _pendingPhotoSend, file: _picFile, kind: _wantOriginal ? 'original' : 'preview' });
             } else {
                 log('[发图] 取图失败 HTTP ' + pr.status);
             }
         } catch (e) { log('[发图] 取图失败: ' + e.message); }
         _pendingPhotoSend = null;
-        // 图发出去了，把"发不了"那句删掉；整段都在拒绝就换成模板直答
+        // 图发出去了：文本别再说"发不了"，表情也别挂"听不懂"的脸
         if (_sentPhoto) {
             // owner 要原图：图已经发了，文本就照标答直说，别让 4B 自由发挥
             // （1211 实测：同一份代码，四轮里两轮说"发不了"、一轮说"只有家里人能看"，纯随机）
             msg[0].data.text = _wantOriginal
                 ? '给你原图 🐳'
                 : (stripNoSendText(msg[0].data.text) || '给你看看 🐳');
+            if (opts && opts.sticker && _DUMB_STICKERS.includes(path.basename(opts.sticker))) opts.sticker = null;
+            // chatlog 要记真正发出去的话，不是模型原文（不然看着像"说发不了却发了图"）
+            try {
+                const _cl = fs.readFileSync(CL, 'utf8').trim().split('\n');
+                for (let i = _cl.length - 1; i >= 0; i--) {
+                    const _o = JSON.parse(_cl[i]);
+                    if (_o.event === 'chat' && _o.in === userInput) {
+                        if (_o.out !== msg[0].data.text) { _o.out = msg[0].data.text; _cl[i] = JSON.stringify(_o); fs.writeFileSync(CL, _cl.join('\n') + '\n'); }
+                        break;
+                    }
+                    if (_o.event === 'chat') break;
+                }
+            } catch (e) { /* 回写失败不影响发送 */ }
         }
     }
     // 指定表情（如注入成功固定发"记小本本"）优先于随机匹配
