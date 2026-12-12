@@ -1646,7 +1646,8 @@ function connect() {
             const batch = st.msgs.slice(-GROUP_KEEP);
             st.msgs = [];
             if (!batch.length) return;                       // 没信息不做回复
-            const merged = batch.map((x) => x.text).filter(Boolean).join('\n');
+            // 纯图/纯表情也要有话说：给个占位符，别让窗口凑齐了却因为没文字而闭嘴
+            const merged = batch.map((x) => x.text || ((x.imgs || []).length ? '[发了一张图]' : '')).filter(Boolean).join('\n');
             if (!merged) return;
             log('[群窗口] 5 分钟到，用 ' + batch.length + ' 条回一句: ' + merged.slice(0, 30));
             try {
