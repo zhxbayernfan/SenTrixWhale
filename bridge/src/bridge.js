@@ -238,7 +238,7 @@ const memText = () => Object.keys(mem).length ? Object.entries(mem).map(([k, v])
 // ---------- 全家对话摘要(最近3条/人) ----------
 function familyChatSummary() {
     try {
-        const CL = path.join(ROOT, 'state', 'chat_log_sentrix.jsonl');
+        const CL = path.join(ROOT, 'state', 'chat_log_4B-NoAlbum-GroupChat.jsonl');
         if (!fs.existsSync(CL)) return '';
         const lines = fs.readFileSync(CL, 'utf8').trim().split('\n').filter(l => l.trim());
         const byUser = {};
@@ -894,7 +894,7 @@ const roleText = () => {
 // ---------- 对话骨架: DS API ----------
 
 // ---------- 工程鲸chatLog(调试工具,可随意清空) ----------
-const CL = path.join(ROOT, 'state', 'chat_log_sentrix.jsonl');
+const CL = path.join(ROOT, 'state', 'chat_log_4B-NoAlbum-GroupChat.jsonl');   // 娱乐分支写自己的 chatlog，不污染主日志
 const chatLog = (obj) => {
     // 测试和实机只差"经不经 LLBot"这两段链路，记录必须一样留
     // （1203 用户要求：QA 也要能在 chatlog 里查到测了什么）
