@@ -1670,7 +1670,9 @@ function connect() {
             const stickers = _allImgs.filter(isSticker);
             const imgs = _allImgs.filter(d => !isSticker(d));
             // 允许纯图片消息通过
-            if ((!text.trim() && imgs.length === 0 && stickers.length === 0) || !isKnown(m.user_id)) return;
+            // [胡闹分支] 群里陌生人也要接话——只回好友的话，zhx 不说话就没人说话，没得乐
+            if ((!text.trim() && imgs.length === 0 && stickers.length === 0)) return;
+            if (!isKnown(m.user_id) && m.message_type !== 'group') return;
             const dest = m.message_type === 'group' ? { kind: 'group', id: String(m.group_id), atQQ: m.user_id } : { kind: 'private', id: m.user_id };
             const atMe = (m.message || []).some(p => p.type === 'at' && String(p.data.qq) === String(m.self_id));
             // [胡闹分支] 群聊：@ 她 → 秒回当前这条；不 @ → 进 5 分钟窗口，到点只说一句
