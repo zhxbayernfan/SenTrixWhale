@@ -1146,7 +1146,8 @@ async function think(userText, who) {
         memBlock = `【今天是 ${_today}】这一问检索到 0 条记录。你必须如实说"这个我没存到/没找到"，`
             + '绝对不要编造照片内容、地点或时间，也不要猜"还没到""还没拍""以后再说"这类理由——'
             + '库里有就是有，没有就是没存到。'
-            + (memText() ? `\n你确实认识的家里人：\n${memText()}` : '');
+            // 娱乐分支（关了检索）不该注入"认识的家里人"——否则她把 main 的记忆（名字"小鲸咯"）当自己人设
+            + (cfg.shw && cfg.shw.enabled && memText() ? `\n你确实认识的家里人：\n${memText()}` : '');
     }
 
     const _d = new Date();
