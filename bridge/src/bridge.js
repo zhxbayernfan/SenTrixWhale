@@ -1633,20 +1633,32 @@ function connect() {
     const GROUP_WINDOW_MS = Number(process.env.STW_GROUP_WINDOW_MS || 5 * 60 * 1000);
     const GROUP_KEEP = 2;
     const _groupBuf = new Map();   // groupId -> { msgs: [{who,text,imgs}], timer }
-    function queueGroupMsg(dest, who, text, imgs) {
+    function queueGroupMsg(dest, who, text, imgs, stickers) {
         const t = String(text || '').trim();
-        if (!t && !(imgs || []).length) return;
+        if (!t && !(imgs || []).length && !(stickers || []).length) return;
         const key = String(dest.id);
         let st = _groupBuf.get(key);
         if (!st) { st = { msgs: [], timer: null }; _groupBuf.set(key, st); }
-        st.msgs = [...st.msgs, { who, text: t, imgs: imgs || [] }].slice(-GROUP_KEEP);
+        st.msgs = [...st.msgs, { who, text: t, imgs: imgs || [], stickers: stickers || [] }].slice(-GROUP_KEEP);
         if (st.timer) return;
         st.timer = setTimeout(async () => {
             st.timer = null;
             const batch = st.msgs.slice(-GROUP_KEEP);
             st.msgs = [];
             if (!batch.length) return;                       // 没信息不做回复
-            // 纯图/纯表情也要有话说：给个占位符，别让窗口凑齐了却因为没文字而闭嘴
+            // 纯表情：不叫模型，回一个随机表情就够了
+            const _onlySticker = batch.every((x) => !x.text && !(x.imgs || []).length && (x.stickers || []).length);
+            if (_onlySticker) {
+                try {
+                    const _pool = ['15_记小本本.webp', '02_稳了~.webp', '25_在线办公.webp', '37_这就开干.webp',
+                        '104_冬装 · OK 眨眼.webp', '107_冬装 · 收到 敬礼.webp', '66_冬装 · 敲电脑 默默打字.webp',
+                        '81_冬装 · 看书 坏笑.webp'];
+                    await replyTo(dest, '🐳', null, { sticker: _pool[Math.floor(Math.random() * _pool.length)] });
+                    log('[群窗口] 纯表情，回了一个表情');
+                } catch (e) { log('[群窗口] 表情回复失败: ' + e.message); }
+                return;
+            }
+            // 纯图：给个占位符，别让窗口凑齐了却因为没文字而闭嘴
             const merged = batch.map((x) => x.text || ((x.imgs || []).length ? '[发了一张图]' : '')).filter(Boolean).join('\n');
             if (!merged) return;
             log('[群窗口] 5 分钟到，用 ' + batch.length + ' 条回一句: ' + merged.slice(0, 30));
@@ -1685,7 +1697,7 @@ function connect() {
                     if (text.trim() || imgs.length) handle(text.trim(), m.user_id, dest, imgs).catch((e) => log('[群@] ' + e.message));
                     return;
                 }
-                queueGroupMsg(dest, m.user_id, text, imgs);
+                queueGroupMsg(dest, m.user_id, text, imgs, stickers);
                 return;
             }
             // 消息去重
