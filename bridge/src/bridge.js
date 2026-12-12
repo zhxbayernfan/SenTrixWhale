@@ -925,7 +925,7 @@ function filterSurrogates(str) {
               .replace(/[^\u0000-\u007F\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/g, '');
 }
 
-async function think(userText, who) {
+async function think(userText, who, dest) {
     log('[think] 开始处理: ' + userText.slice(0,30) + ' from: ' + who);
     loadDaily();
     // 过滤输入中的surrogate字符
@@ -1335,7 +1335,7 @@ async function think(userText, who) {
     if (!reply) throw new Error('空content(思考挤占?)');
 
     // 记录对话到chatLog
-    chatLog({ event: 'chat', who: who, dest: 'private', in: userText, out: reply, usage: u });
+    chatLog({ event: 'chat', who: who, dest: (dest && dest.kind) || 'private', in: userText, out: reply, usage: u });
     
     // 持久化memory.json（每次对话后保存）
     try {
@@ -2377,13 +2377,13 @@ async function _handleInner(userText, senderId, dest, imgs) {
     if (gap < (cfg.guard.cooldownSec || 3)) await new Promise(r => setTimeout(r, ((cfg.guard.cooldownSec || 3) - gap) * 1000));
     lastCall = Date.now();
     try {
-        const reply = await think(userText, senderId);
+        const reply = await think(userText, senderId, dest);
         addHistory(senderId, userText, reply);
         await replyTo(dest, reply, userText);
     } catch (e) {
         log('[错误] ' + e.message);
         // 错误回复也记录chatLog
-        chatLog({ event: 'chat', who: senderId, dest: 'private', in: userText, out: '处理出错了, 请稍后再试。', error: e.message });
+        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: '处理出错了, 请稍后再试。', error: e.message });
         await replyTo(dest, '处理出错了, 请稍后再试。');
     }
 }
