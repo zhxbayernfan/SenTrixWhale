@@ -1140,6 +1140,10 @@ async function think(userText, who, dest) {
             ? `\n【他聊这些照片时说过的话（当作事实用）】\n` + _allNotes.slice(-6).map((n) => '- ' + n).join('\n') + '\n'
             : '';
         memBlock = `【记忆证据】${_refBlock}${_altBlock}${_timeWarn}${_sameDayLine}${_notesBlock}${descs ? '这些照片里是：\n' + descs + '\n' : ''}${lines ? '这几天你自己记下的事：\n' + lines + '\n' : ''}命中 ${hits.count} 条照片${span}${album}。只用上面这些事实回答，可以说"我记得"，不许补充证据之外的人名、地点、情节。`;
+    } else if (!(cfg.shw && cfg.shw.enabled)) {
+        // [胡闹分支] 没有记忆这回事：别把"检索到 0 条/没存到"塞进上下文，
+        // 否则 4B 会学舌（1212 实测：群里回成"检索到 0 条记录"）
+        memBlock = '';
     } else {
         // [FIX-8] 检索为空时必须直说没存到, 不许拿"温馨瞬间"之类的空话糊弄
         // [FIX-11] 模型不知道今天几号, 会把"没检索到"解释成"还没到", 必须把日期和话术都钉死
