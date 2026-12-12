@@ -1627,6 +1627,33 @@ function connect() {
         log('[桥] WS已连接' + (_wsFails ? '（此前断开 ' + _wsFails + ' 次）' : ''));
         _wsFails = 0;
     };
+    // [胡闹分支·群窗口] 每群每 5 分钟只说一句：攒这 5 分钟收到的最近 2 条，到点合成一条回。
+    // 窗口内没消息就不发；有时间隔感，但不至于太吵。
+    const GROUP_WINDOW_MS = Number(process.env.STW_GROUP_WINDOW_MS || 5 * 60 * 1000);
+    const GROUP_KEEP = 2;
+    const _groupBuf = new Map();   // groupId -> { msgs: [{who,text,imgs}], timer }
+    function queueGroupMsg(dest, who, text, imgs) {
+        const t = String(text || '').trim();
+        if (!t && !(imgs || []).length) return;
+        const key = String(dest.id);
+        let st = _groupBuf.get(key);
+        if (!st) { st = { msgs: [], timer: null }; _groupBuf.set(key, st); }
+        st.msgs = [...st.msgs, { who, text: t, imgs: imgs || [] }].slice(-GROUP_KEEP);
+        if (st.timer) return;
+        st.timer = setTimeout(async () => {
+            st.timer = null;
+            const batch = st.msgs.slice(-GROUP_KEEP);
+            st.msgs = [];
+            if (!batch.length) return;                       // 没信息不做回复
+            const merged = batch.map((x) => x.text).filter(Boolean).join('\n');
+            if (!merged) return;
+            log('[群窗口] 5 分钟到，用 ' + batch.length + ' 条回一句: ' + merged.slice(0, 30));
+            try {
+                await handle(merged, batch[batch.length - 1].who, dest, []);
+            } catch (e) { log('[群窗口] 回复失败: ' + e.message); }
+        }, GROUP_WINDOW_MS);
+    }
+
     ws.onmessage = (ev) => {
         lastWsData = Date.now();
         log('[WS] 收到原始消息: ' + ev.data.toString().slice(0,100));
@@ -1645,7 +1672,12 @@ function connect() {
             if ((!text.trim() && imgs.length === 0 && stickers.length === 0) || !isKnown(m.user_id)) return;
             const dest = m.message_type === 'group' ? { kind: 'group', id: String(m.group_id), atQQ: m.user_id } : { kind: 'private', id: m.user_id };
             const atMe = (m.message || []).some(p => p.type === 'at' && String(p.data.qq) === String(m.self_id));
-            if (m.message_type === 'group' && !atMe) return;
+            // [胡闹分支] 群聊不 @ 也听，但统一进 5 分钟窗口，到点只说一句
+            if (m.message_type === 'group') {
+                void atMe;
+                queueGroupMsg(dest, m.user_id, text, imgs);
+                return;
+            }
             // 消息去重
             const msgKey = m.message_id || m.time;
             if (processedMessages.has(msgKey)) {
