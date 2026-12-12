@@ -895,6 +895,8 @@ const roleText = () => {
 
 // ---------- 工程鲸chatLog(调试工具,可随意清空) ----------
 const CL = path.join(ROOT, 'state', 'chat_log_4B-NoAlbum-GroupChat.jsonl');   // 娱乐分支写自己的 chatlog，不污染主日志
+// [dest 带群号] 群聊记成 group:<群号>，方便按群统计活跃度；私聊仍是 private
+const destTag = (d) => (d && d.kind === 'group' ? 'group:' + d.id : 'private');
 const chatLog = (obj) => {
     // 测试和实机只差"经不经 LLBot"这两段链路，记录必须一样留
     // （1203 用户要求：QA 也要能在 chatlog 里查到测了什么）
@@ -1056,13 +1058,13 @@ async function think(userText, who, dest) {
         }
         if (_origWant && _ownOk && _pendingPhotoSend) {
             const _r = '给你原图 🐳';
-            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _r });
+            chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: _r });
             await replyTo(dest, _r, userText);
             return;
         }
         if (_origWant && !_ownOk) {
             const _r = '原图只给家里人，你这边我只能给缩略图。';
-            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _r });
+            chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: _r });
             await replyTo(dest, _r, userText);
             return;
         }
@@ -1266,7 +1268,7 @@ async function think(userText, who, dest) {
     // 计费护栏：次数/金额任一超限就拒答（与模型无关，本地也计数）
     if (overLimit()) {
         const _reply = '今天聊得有点多了，我先歇会儿～';
-        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _reply });
+        chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: _reply });
         await replyTo(dest, _reply, userText);
         return;
     }
@@ -1335,7 +1337,7 @@ async function think(userText, who, dest) {
     if (!reply) throw new Error('空content(思考挤占?)');
 
     // 记录对话到chatLog
-    chatLog({ event: 'chat', who: who, dest: (dest && dest.kind) || 'private', in: userText, out: reply, usage: u });
+    chatLog({ event: 'chat', who: who, dest: destTag(dest), in: userText, out: reply, usage: u });
     
     // 持久化memory.json（每次对话后保存）
     try {
@@ -1957,7 +1959,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
         const _rel = relativeQuery(userText, senderId);
         if (_rel && (_rel.type === 'absent' || _rel.type === 'self')) {
             const _reply = absentReply(_rel, senderId);
-            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _reply });
+            chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: _reply });
             await replyTo(dest, _reply, userText);
             return;
         }
@@ -1990,7 +1992,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
         const _when = _tr ? (_monthDay ? _tr.label.replace(/^\d{4}年/, '') : _tr.label) : '';
         let reply = n > 0 ? `${_when}${_where}一共 ${n} 张` : `${_when}${_where}这个我没存到`;
         if (_person && n === 0) reply = `${_when}${_where}没找到有${personLabel(_person, _me && _me.name)}的照片`;
-        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: reply });
+        chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: reply });
         await replyTo(dest, reply, userText);
         return;
     }
@@ -2064,7 +2066,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                         }
                     } catch (e2) { log('[看图] 写 sidecar 失败: ' + e2.message); }
                 }
-                chatLog({ event: 'ingest', who: senderId, dest: dest.kind, asset_id: r.assetId,
+                chatLog({ event: 'ingest', who: senderId, dest: destTag(dest), asset_id: r.assetId,
                     album: parsed.path, when: r.when || '', scope: parsed.path, ok: true,
                     rel_file: r.relFile, dedup: !!r.dedup });
                 const head = `收好了 🐳 收进《${parsed.path}》，记作 ${tail}。${r.dedup ? '（这张之前收过，没重复占地方）' : ''}`;
@@ -2072,19 +2074,19 @@ async function _handleInner(userText, senderId, dest, imgs) {
                 // 回复先发出去，写回 SHW 在后台跑，不挡用户下一句
                 if (vision && r.assetId) pushCaptionToSHW(r.assetId, vision).catch(() => {});
             } else if (r.undated) {
-                chatLog({ event: 'ingest', who: senderId, dest: dest.kind, ok: false,
+                chatLog({ event: 'ingest', who: senderId, dest: destTag(dest), ok: false,
                     error: String(r.error || 'undated').slice(0, 80), album: parsed.path, when: '' });
                 // 解析不出时间就不入库。以前 ingestPhoto 会用 new Date() 兜底，
                 // 把"补传的图"记成当天拍摄，还写进 EXIF 覆盖掉原始时间（见巴伐利亚那条）。
                 await replyTo(dest, r.error, said);
             } else {
-                chatLog({ event: 'ingest', who: senderId, dest: dest.kind, ok: false,
+                chatLog({ event: 'ingest', who: senderId, dest: destTag(dest), ok: false,
                     error: String(r.error || '').slice(0, 80), album: parsed.path });
                 await replyTo(dest, '存的时候出了岔子：' + String(r.error).slice(0, 60), said);
             }
         } catch (e) {
             log('[存图] 出错: ' + e.message);
-            chatLog({ event: 'ingest', who: senderId, dest: dest.kind, ok: false, error: String(e.message).slice(0, 80) });
+            chatLog({ event: 'ingest', who: senderId, dest: destTag(dest), ok: false, error: String(e.message).slice(0, 80) });
             await replyTo(dest, '存图出错了，再试一次？', said);
         }
     }
@@ -2221,7 +2223,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
             if (rel && rel.member) {
                 const n = myNameFor(rel.member.qq);
                 const _reply = n ? `他叫我${n}。` : `他还没给我起名字。`;
-                chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _reply });
+                chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: _reply });
                 await replyTo(dest, _reply, userText);
                 return;
             }
@@ -2231,7 +2233,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                 if (_bro2) {
                     const _n2 = myNameFor(_bro2.qq);
                     const _r2 = _n2 ? `你表弟 ${_bro2.name} 叫我${_n2}。` : `你表弟 ${_bro2.name} 还没给我起名字。`;
-                    chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _r2 });
+                    chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: _r2 });
                     await replyTo(dest, _r2, userText);
                     return;
                 }
@@ -2245,7 +2247,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                     const _reply = _n
                         ? `你表弟 ${_bro.name} 叫我${_n}。`
                         : `你表弟 ${_bro.name} 还没给我起名字。`;
-                    chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _reply });
+                    chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: _reply });
                     await replyTo(dest, _reply, userText);
                     return;
                 }
@@ -2253,7 +2255,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
             const meName = myNameFor(senderId);
             if (meName) {
                 const _reply = `你叫我${meName}呀。`;
-                chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _reply });
+                chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: _reply });
                 await replyTo(dest, _reply, userText);
                 return;
             }
@@ -2265,7 +2267,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
     try {
         const id = identityAsk(userText, senderId);
         if (id) {
-            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: id });
+            chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: id });
             await replyTo(dest, id, userText);
             return;
         }
@@ -2275,7 +2277,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
     try {
         const geo = geoAsk(userText);
         if (geo && geo.ok && geo.text) {
-            chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: geo.text });
+            chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: geo.text });
             await replyTo(dest, geo.text, userText);
             return;
         }
@@ -2292,7 +2294,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
             '医生说我该多运动，我说我每天都在运动：早上上班赶地铁，晚上下班赶末班车。',
         ];
         const pick = jokes[Math.floor(Math.random() * jokes.length)];
-        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: pick });
+        chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: pick });
         await replyTo(dest, pick, userText);
         return;
     }
@@ -2306,7 +2308,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
         // 纯数字（"16" "35"）本身没有内容，第一次也别让模型猜——
         // 它会把 16 当成日期说"现在是 16 点"。
         void last;
-        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: '收到' });
+        chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: '收到' });
         await replyTo(dest, '收到。', userText);
         return;
     }
@@ -2319,7 +2321,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
         if (_lp && _lp.assetId && noteWorthy(userText)) {
             if (addNote(_lp.assetId, userText)) {
                 log('[备注] 记到照片 ' + _lp.assetId + ': ' + userText.slice(0, 40));
-                chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText, out: '挂到 1 张', note: true, photos: [(_lastPhoto.get(String(senderId)) || {}).relFile || ''] });
+                chatLog({ event: 'note', who: senderId, dest: destTag(dest), in: userText, out: '挂到 1 张', note: true, photos: [(_lastPhoto.get(String(senderId)) || {}).relFile || ''] });
                 await replyTo(dest, '记下了 🐳 这事我记在那张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
                 return;
             }
@@ -2364,7 +2366,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                         }
                         if (_hitN) {
                             log('[备注] 按日期挂到 ' + _day + ' 共 ' + _hitN + ' 张: ' + _hitNames.join(', ') + ' | ' + userText.slice(0, 40));
-                            chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText,
+                            chatLog({ event: 'note', who: senderId, dest: destTag(dest), in: userText,
                                       out: '挂到 ' + _hitN + ' 张', note: true, photos: _hitNames });
                             await replyTo(dest, '记下了 \ud83d\udc33 这事我记在那天那几张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
                             return;
@@ -2396,7 +2398,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
     } catch (e) {
         log('[错误] ' + e.message);
         // 错误回复也记录chatLog
-        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: '处理出错了, 请稍后再试。', error: e.message });
+        chatLog({ event: 'chat', who: senderId, dest: destTag(dest), in: userText, out: '处理出错了, 请稍后再试。', error: e.message });
         await replyTo(dest, '处理出错了, 请稍后再试。');
     }
 }
@@ -2438,7 +2440,7 @@ async function replyTo(dest, text, userInput, opts) {
                 const buf = Buffer.from(await pr.arrayBuffer());
                 msg.push({ type: 'image', data: { file: 'base64://' + buf.toString('base64') } });
                 log('[发图] 已发送 ' + _pendingPhotoSend + '（' + Math.round(buf.length / 1024) + 'KB）');
-                chatLog({ event: 'picture', who: dest.id, dest: dest.kind, asset: _pendingPhotoSend, kind: _wantOriginal ? 'original' : 'preview' });
+                chatLog({ event: 'picture', who: dest.id, dest: destTag(dest), asset: _pendingPhotoSend, kind: _wantOriginal ? 'original' : 'preview' });
             } else {
                 log('[发图] 取图失败 HTTP ' + pr.status);
             }
@@ -2460,7 +2462,7 @@ async function replyTo(dest, text, userInput, opts) {
             const b64 = fs.readFileSync(stickerPath).toString('base64');
             msg.push({ type: 'image', data: { file: 'base64://' + b64 } });
             log('[表情] 发送: ' + stickerFile);
-            chatLog({ event: 'sticker', who: dest.id, dest: dest.kind, name: path.basename(stickerPath), channel: 'tag' });
+            chatLog({ event: 'sticker', who: dest.id, dest: destTag(dest), name: path.basename(stickerPath), channel: 'tag' });
         }
     }
     if (_sendSink) { _sendSink(msg, dest); return; }   // 测试：只收不发
