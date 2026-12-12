@@ -1672,9 +1672,15 @@ function connect() {
             if ((!text.trim() && imgs.length === 0 && stickers.length === 0) || !isKnown(m.user_id)) return;
             const dest = m.message_type === 'group' ? { kind: 'group', id: String(m.group_id), atQQ: m.user_id } : { kind: 'private', id: m.user_id };
             const atMe = (m.message || []).some(p => p.type === 'at' && String(p.data.qq) === String(m.self_id));
-            // [胡闹分支] 群聊不 @ 也听，但统一进 5 分钟窗口，到点只说一句
+            // [胡闹分支] 群聊：@ 她 → 秒回当前这条；不 @ → 进 5 分钟窗口，到点只说一句
             if (m.message_type === 'group') {
-                void atMe;
+                if (atMe) {
+                    // 秒回只答当前 @ 的内容；顺手丢掉窗口里的旧料，免得 5 分钟后又补一句
+                    const _st = _groupBuf.get(String(dest.id));
+                    if (_st) _st.msgs = [];
+                    if (text.trim() || imgs.length) handle(text.trim(), m.user_id, dest, imgs).catch((e) => log('[群@] ' + e.message));
+                    return;
+                }
                 queueGroupMsg(dest, m.user_id, text, imgs);
                 return;
             }
