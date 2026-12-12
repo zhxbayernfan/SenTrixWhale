@@ -1247,6 +1247,11 @@ async function think(userText, who, dest) {
     if (_lastPhotoHint) sys = sys + '\n\n' + _lastPhotoHint;
     const _idHint = identityHint(userText, who);
     if (_idHint) sys = sys + _idHint;
+    // [胡闹分支] 只留角色卡：主分支那套照片/身份/越权规则会把 4B 压成客服（句句"收到"）
+    if (!(cfg.shw && cfg.shw.enabled)) {
+        sys = (roleText() || '') + '\n\n现在是 ' + _d.getFullYear() + '年' + (_d.getMonth() + 1) + '月'
+            + _d.getDate() + '日 ' + _hh + ':' + _mm + '。你在群里随口说话，别端着，短一点。';
+    }
     sys = filterSurrogates(sys);
 
     // 这一轮聊到的照片，累积进去给下一轮做指代用。
