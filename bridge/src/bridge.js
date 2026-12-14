@@ -499,6 +499,23 @@ function keyTerms(q) {
     return [...out];
 }
 
+// 给 items 补 SHW 的画面描述：整组分支自己造的 items 只有 id/file/time，
+// 不补就会答"照片里没写"（1214 D27 实测）
+async function hydrateDescs(items) {
+    await Promise.all((items || []).map(async (it) => {
+        if (!it || !it.id || it.desc) return;
+        try {
+            const mr = await fetch(cfg.shw.apiBase + '/api/v1/assets/' + encodeURIComponent(it.id) + '/memories',
+                { signal: AbortSignal.timeout(8000) });
+            if (!mr.ok) return;
+            const mj = await mr.json();
+            const obs = (mj.items || []).find((o) => o.caption && String(o.caption).trim());
+            if (obs) it.desc = String(obs.caption).trim();
+        } catch (e) { /* 单条失败不影响 */ }
+    }));
+    return items;
+}
+
 async function shwSearch(query, who) {
     if (!cfg.shw || !cfg.shw.enabled) return null;  // 未启用: 走本地记忆
     try {
@@ -944,6 +961,7 @@ async function think(userText, who) {
                     const _items = _g.files.map((f) => _by.get(f)).filter(Boolean)
                         .map((a) => ({ id: a.id, file: a.file_name, time: a.captured_at }));
                     if (_items.length >= 2) {
+                        await hydrateDescs(_items);
                         hits = { items: _items, count: _items.length };
                         log('[检索] 用计数轮的整组 ' + _items.length + ' 张（' + (_g.scope || '') + '）');
                     }
@@ -954,6 +972,29 @@ async function think(userText, who) {
     } else {
         log('[意图] ' + _intent + '，跳过检索: ' + String(userText).slice(0, 24));
     }
+    // [人名收敛] 问"有没有宋老师的照片""蔡老师教什么科目"——候选里没有这个名字的直接踢掉。
+    // 1214 实测：D43 检索返回 12 条（2024/2025 混着），模型从里面挑中 2024 那张，答错年份。
+    try {
+        const _names = [];
+        const _fam0 = (cfg.family && cfg.family.members) || [];
+        for (const m of _fam0) {
+            if (m.name && userText.includes(m.name)) _names.push(m.name);
+            if (m.role && userText.includes(m.role)) _names.push(m.role);
+        }
+        // 只取单字姓：{1,2} 贪婪会把「小学语文蔡老师」截成「文蔡老师」，匹配不上（1214 实测）
+        for (const _m of String(userText).matchAll(/([\u4e00-\u9fa5])老师/g)) _names.push(_m[1] + '老师');
+        // "小学语文老师"这种称谓里没有名字，用科目词去匹配注记里的"小学语文蔡老师"
+        const _subj = String(userText).match(/(语文|数学|英语|物理|化学|生物|历史|地理|政治)/);
+        if (_subj) _names.push(_subj[1]);
+        if (_names.length && hits && Array.isArray(hits.items) && hits.items.length > 1) {
+            const _blob = (x) => `${(x.people || []).join(' ')} ${(photoNotes[String(x.id)] || []).join(' ')} ${x.desc || ''}`;
+            const _hit = hits.items.filter((x) => _names.some((n) => _blob(x).includes(n)));
+            if (_hit.length) {
+                log('[人名] ' + _names.join('/') + ' 收敛到 ' + _hit.length + ' 张');
+                hits.items = _hit; hits.count = _hit.length;
+            }
+        }
+    } catch (e) { /* 收敛失败不影响回答 */ }
     // [本人优先] 谁问就先给谁的照片：zyn 问"4 月底的照片"，先给她和妹夫那张，
     // 而不是同一天哥哥在深圳拍的那张。
     try {
@@ -1186,6 +1227,7 @@ async function think(userText, who) {
         + '\n\n【证据优先】'
         + '\n· 【记忆证据】里有东西就正常答（谁/在哪/什么时候），不要先来一句"帮不上"。'
         + '\n· 【照片注记】是这张照片的事实，优先于画面描述；用户这次说的又优先于旧注记。'
+        + '\n· 【】里的标签（记忆证据、照片注记…）是给你看的，回答时不许把标签名念出来。'
         + '\n· 【读注记】回答和照片有关的问题前，先仔细看一遍【照片注记】和【相关注记】——'
         + '人名、科目、事件、关系常只写在注记里，画面描述里没有。注记里写了的，就照它答，'
         + '不要说"没存到"或"没写"；注记里没写的，才说不知道。'
