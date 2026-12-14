@@ -1061,7 +1061,17 @@ async function think(userText, who) {
         const _prev = (_recentPhotos.get(String(who)) || ( _lastAnyPhoto ? [_lastAnyPhoto] : []));
         const _deictic = /这张|那张|刚才那|刚刚那/.test(userText);
         const _first = (hits && hits.items || [])[0];
-        if (_wantPhoto && _deictic && _prev.length && _prev[0].id) {
+        // [有明确条件就不许沿用] 用户都说了"26年4月30日在杭州"，再拿上一张顶掉就是错的
+        // （1214 D26 实测：要杭州那张，结果发了深圳 102000）
+        let _hasCond = false;
+        try {
+            if (timeRangeOf(userText)) _hasCond = true;
+            else {
+                const _plx = resolveAlbum(userText, { homeProvince: (cfg.album && cfg.album.homeProvince) || '广东' });
+                if (_plx && _plx.path) _hasCond = true;
+            }
+        } catch (e) { /* 判断失败按无条件 */ }
+        if (_wantPhoto && _deictic && !_hasCond && _prev.length && _prev[0].id) {
             _pendingPhotoSend = _prev[0].id;
             log('[发图] 按指代取上一张: ' + _pendingPhotoSend);
         } else if (_wantPhoto && _first && _first.id) {
