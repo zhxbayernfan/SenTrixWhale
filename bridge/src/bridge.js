@@ -963,6 +963,7 @@ async function think(userText, who) {
                     if (_items.length >= 2) {
                         await hydrateDescs(_items);
                         hits = { items: _items, count: _items.length };
+                        _lastAnyPhoto = hits.items[0] || _lastAnyPhoto;   // 整组也算"最近一张"，跨人指代要用
                         log('[检索] 用计数轮的整组 ' + _items.length + ' 张（' + (_g.scope || '') + '）');
                     }
                 } catch (e) { /* 拿不到就退回正常检索 */ }
@@ -1055,7 +1056,9 @@ async function think(userText, who) {
             && !/是不是|有没有|哪一?张|几张|多少|是谁|在哪|什么时候/.test(userText);
         // [指代] "给我那张照片/刚才那张"指上一次真正聊到的那张，不要重新检索——
         // 1124 实测：问"给我那张照片"，检索命中了济南一张无关的。
-        const _prev = (_recentPhotos.get(String(who)) || []);
+        // 本机没有"自己的上一张"时，退到全组最近一张——不然跨人指代会落到检索第一条
+        // （1214 D25 实测：zhx 发的图，jy 说"这张"，结果发了 2024 年一张无关的）
+        const _prev = (_recentPhotos.get(String(who)) || ( _lastAnyPhoto ? [_lastAnyPhoto] : []));
         const _deictic = /这张|那张|刚才那|刚刚那/.test(userText);
         const _first = (hits && hits.items || [])[0];
         if (_wantPhoto && _deictic && _prev.length && _prev[0].id) {
@@ -1274,6 +1277,7 @@ async function think(userText, who) {
             const prev = _recentPhotos.get(String(who)) || [];
             const merged = [..._hitTop, ...prev.filter((p) => !_hitTop.some((h) => h.id === p.id))].slice(0, 5);
             _recentPhotos.set(String(who), merged);
+            _lastAnyPhoto = merged[0] || _lastAnyPhoto;
         }
     } catch {}
 
@@ -1849,6 +1853,7 @@ const _topicPhoto = new Map();
 // 每次重新检索会搜到别的照片（1120 实测：问"这三张里最早的是哪张"，搜回来的是
 // 商场电梯和博物馆），所以得记住刚才聊的是哪几张。
 const _recentPhotos = new Map();   // senderId -> [{id, time, desc}]
+let _lastAnyPhoto = null;          // 全组最近一张：跨人指代兜底（D25：zhx 发的图，jy 说"这张"）
 const _lastGroup = new Map();      // senderId -> {date,scope,files}：最近一次"几张"命中的整组
 // [随聊注入] 用户聊照片时顺口说的照片外的事（"那天去看了一场比赛"），记到这张照片上。
 // 存在 bridge 侧，不进 SHW——照片外的信息（当时发生了什么）SHW 的观察字段装不下。
