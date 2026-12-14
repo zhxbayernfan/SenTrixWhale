@@ -2331,7 +2331,13 @@ async function replyTo(dest, text, userInput, opts) {
                 const buf = Buffer.from(await pr.arrayBuffer());
                 msg.push({ type: 'image', data: { file: 'base64://' + buf.toString('base64') } });
                 log('[发图] 已发送 ' + _pendingPhotoSend + '（' + Math.round(buf.length / 1024) + 'KB）');
-                chatLog({ event: 'picture', who: dest.id, dest: dest.kind, asset: _pendingPhotoSend, kind: _wantOriginal ? 'original' : 'preview' });
+                // 记文件名，光一个 asset id 没法快速对上是哪张（1214 zhx 提；main 分支已有）
+                let _picFile = '';
+                try {
+                    const _al = (await allAssets()).find((a) => String(a.id) === String(_pendingPhotoSend));
+                    _picFile = String((_al && _al.file_name) || '');
+                } catch (e) { /* 拿不到文件名不影响发图 */ }
+                chatLog({ event: 'picture', who: dest.id, dest: dest.kind, asset: _pendingPhotoSend, file: _picFile, kind: _wantOriginal ? 'original' : 'preview' });
             } else {
                 log('[发图] 取图失败 HTTP ' + pr.status);
             }
