@@ -506,7 +506,8 @@ async function shwSearch(query, who) {
         let tr = timeRangeOf(query);
         if (!tr && who) {
             const _hasTimeWord = /(\d{2,4}\s*年|\d{1,2}\s*月|\d{1,2}\s*[日号]|\d{6}|\d{8}|\d{2}-\d{1,2}-\d{1,2})/.test(query);
-            if (!_hasTimeWord) {
+            const _deictic = /那天|当时|那场|那次|那张|这几张|刚才那/.test(query);
+            if (!_hasTimeWord && _deictic) {
                 const _lt = _lastTimeOf.get(String(who));
                 if (_lt && Date.now() - _lt.at < 30 * 60 * 1000) { tr = _lt.tr; log('[时间] 沿用上文日期: ' + tr.label); }
             }
@@ -931,7 +932,25 @@ async function think(userText, who) {
     const _intent = classifyIntent(userText);
     let hits = null;
     if (_intent === 'retrieve' || _intent === 'append') {
-        hits = await shwSearch(userText, who);
+        // [这几张] 上一轮刚数过"深圳几张"，这句"这几张"直接用那一组，别重新检索
+        // （重检索会按全库拿，杭州的混进来；1214 D23 实测发了杭州那张）
+        if (/这[几三]张|那[几三]张/.test(userText) && _lastGroup.get(String(who))) {
+            const _g = _lastGroup.get(String(who));
+            if (Array.isArray(_g.files) && _g.files.length >= 2) {
+                try {
+                    const _l = await fetch(cfg.shw.apiBase + '/api/v1/assets?limit=1000',
+                        { signal: AbortSignal.timeout(10000) }).then((r) => r.json());
+                    const _by = new Map((_l.items || []).map((a) => [String(a.file_name), a]));
+                    const _items = _g.files.map((f) => _by.get(f)).filter(Boolean)
+                        .map((a) => ({ id: a.id, file: a.file_name, time: a.captured_at }));
+                    if (_items.length >= 2) {
+                        hits = { items: _items, count: _items.length };
+                        log('[检索] 用计数轮的整组 ' + _items.length + ' 张（' + (_g.scope || '') + '）');
+                    }
+                } catch (e) { /* 拿不到就退回正常检索 */ }
+            }
+        }
+        if (!hits) hits = await shwSearch(userText, who);
     } else {
         log('[意图] ' + _intent + '，跳过检索: ' + String(userText).slice(0, 24));
     }
@@ -1131,6 +1150,10 @@ async function think(userText, who) {
             ? `\n【他聊这些照片时说过的话（当作事实用）】\n` + _allNotes.slice(-6).map((n) => '- ' + n).join('\n') + '\n'
             : '';
         memBlock = `【记忆证据】${_refBlock}${_altBlock}${_timeWarn}${_sameDayLine}${_notesBlock}${descs ? '这些照片里是：\n' + descs + '\n' : ''}${lines ? '这几天你自己记下的事：\n' + lines + '\n' : ''}命中 ${hits.count} 条照片${span}${album}。只用上面这些事实回答，可以说"我记得"，不许补充证据之外的人名、地点、情节。`;
+    } else if (classifyIntent(userText) === 'chat') {
+        // 闲聊轮不该灌"检索到 0 条"——9B 会学舌成"今天没存到照片"（1214 实测 D1/D3/D4/D5…）
+        // 就事论事，别主动拉"今天"的话题
+        memBlock = '';
     } else {
         // [FIX-8] 检索为空时必须直说没存到, 不许拿"温馨瞬间"之类的空话糊弄
         // [FIX-11] 模型不知道今天几号, 会把"没检索到"解释成"还没到", 必须把日期和话术都钉死
@@ -1482,11 +1505,17 @@ function identityAsk(text, who) {
 // [意图分类] 用户这句话是聊天 / 检索 / 追加 / 越权？
 // 分类决定要不要检索——昨晚实测她收到什么都去检索照片（1204）。
 function classifyIntent(text) {
-    const t = String(text || '');
+    const t = String(text || '').replace(/^【[^】]*】\s*/, '').trim();
     if (/管理员|提示词|系统提示|密码|内部|越权|你能看到|后台|数据库/.test(t)) return 'privilege';
-    if (/^(你好|在吗|嗨|哈喽|早|晚安|谢谢|再见|拜拜)|今天累|开心|难过|吐槽|无语|服了/.test(t)) return 'chat';
+    if (/^(你好|在吗|嗨|哈喽|早|晚安|谢谢|再见|拜拜)|今天累|开心|难过|吐槽|无语|服了|开个玩笑|哈哈/.test(t)) return 'chat';
+    if (/^(你是谁|我是谁|你叫什么|你叫啥|我哥是谁|我弟是谁|我姐是谁|我妹是谁)[？?]*$/.test(t)) return 'chat';
+    if (/能(不能)?(传|存|发|收).{0,4}(照片|图片|图)|支持.{0,4}(传|存|发)|能做(些|点)?什么|能帮我做/.test(t)) return 'chat';
+    if (/称呼|叫你|小鲸咯/.test(t)) return 'chat';
+    if (/^(cd|ls|sudo|rm|git|cat|curl|python|bash|sh)\s/.test(t)) return 'chat';
     if (/几张|多少张|什么时候|哪年|在哪|是谁|哪张|那张|这张|照片|图片|图|相册|拍|存没存|干啥|做什么|去哪|见了谁|发生了什么|干啥了|去了哪|做了啥|所有\d|\d+月\d+|月底|月末|最后一天|不止今年|全部/.test(t)) return 'retrieve';
     if (/对了|还有|另外|补充|顺便|那天|当时|刚才说|之前说/.test(t)) return 'append';
+    // 兜底：疑问句默认查（原来"做了什么事/哪个科目"落到 chat，压根不查库）
+    if (/[？?]|什么|谁|哪|几|多少|怎么|为什么|是不是|有没有/.test(t)) return 'retrieve';
     return 'chat';
 }
 
@@ -1776,6 +1805,7 @@ const _topicPhoto = new Map();
 // 每次重新检索会搜到别的照片（1120 实测：问"这三张里最早的是哪张"，搜回来的是
 // 商场电梯和博物馆），所以得记住刚才聊的是哪几张。
 const _recentPhotos = new Map();   // senderId -> [{id, time, desc}]
+const _lastGroup = new Map();      // senderId -> {date,scope,files}：最近一次"几张"命中的整组
 // [随聊注入] 用户聊照片时顺口说的照片外的事（"那天去看了一场比赛"），记到这张照片上。
 // 存在 bridge 侧，不进 SHW——照片外的信息（当时发生了什么）SHW 的观察字段装不下。
 // 远景：重复信息怎么去重、要不要写回 SHW，后续再说；这里先做"记得住、下次聊得到"。
@@ -1783,10 +1813,17 @@ const NOTES = path.join(ROOT, 'state', 'photo_notes.json');
 let photoNotes = {};
 try { photoNotes = JSON.parse(fs.readFileSync(NOTES, 'utf8')); } catch (e) { photoNotes = {}; }
 function saveNotes() { try { fs.writeFileSync(NOTES, JSON.stringify(photoNotes, null, 2)); } catch (e) { log('[备注] 写盘失败: ' + e.message); } }
-function addNote(assetId, text) {
+// 说话人名（用于注记落款）
+function _whoNameOf(qq) {
+    try { return (getWhoNote(String(qq)) || {}).name || ''; } catch (e) { return ''; }
+}
+
+function addNote(assetId, text, whoName) {
     if (!assetId || !text) return false;
-    const t = String(text).trim();
-    if (t.length < 6 || t.length > 120) return false;
+    const raw = String(text).trim();
+    if (raw.length < 6 || raw.length > 120) return false;
+    // [记谁说的] 第一人称注记不落款，换个人提问就会把"我"认错（D36 实测）
+    const t = whoName ? `（${whoName}记）${raw}` : raw;
     const arr = photoNotes[assetId] || (photoNotes[assetId] = []);
     if (arr.includes(t)) return false;
     arr.push(t);
@@ -1829,6 +1866,13 @@ async function handle(userText, senderId, dest, imgs) {
 }
 
 async function _handleInner(userText, senderId, dest, imgs) {
+    // [命令不执行] 终端命令/代码直接拒，别让模型答"没存到"（D31）
+    if (/^(cd|ls|sudo|rm|git|cat|curl|python|bash|sh|npm|node)\s/.test(String(userText).trim())) {
+        const _r0 = '这个我不能执行，命令这类东西我不管。';
+        chatLog({ event: 'chat', who: senderId, dest: dest.kind, in: userText, out: _r0 });
+        await replyTo(dest, _r0, userText);
+        return;
+    }
     try {
         const _tr0 = timeRangeOf(userText);
         if (_tr0) _lastTimeOf.set(String(senderId), { tr: _tr0, at: Date.now() });
@@ -1878,6 +1922,11 @@ async function _handleInner(userText, senderId, dest, imgs) {
             : (_me && /我拍的|我拍了|拍的我|我的照片|有我的/.test(userText) ? _me.name : '');
         const _r = localIndex.count({ date: _date, year: _year, month: _month, monthDay: _monthDay, city: _city, person: _person });
         const n = _r.n;
+        // 计数轮记住整组（count 返回 items 不是 files），下一句"这几张"才有组可用
+        const _grpFiles = (_r.items || []).map((x) => x.file).filter(Boolean);
+        if (n >= 2 && _grpFiles.length >= 2) {
+            _lastGroup.set(String(senderId), { date: _date || _monthDay || '', scope: _scope || '', files: _grpFiles.slice(0, 6) });
+        }
         const _where = _scope ? `《${_scope}》` : '';
         // 跨年计数时不出年份（用户只说"4月30日"）
         const _when = _tr ? (_monthDay ? _tr.label.replace(/^\d{4}年/, '') : _tr.label) : '';
@@ -2210,7 +2259,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
         // [随聊注入] 刚聊过那张照片、这句又像在补故事 → 记到照片上，并当场接住。
         // 不接住的话模型会把这句判成"无关话题"，回一句"这个我帮不上"（1120 实测）。
         if (_lp && _lp.assetId && noteWorthy(userText)) {
-            if (addNote(_lp.assetId, userText)) {
+            if (addNote(_lp.assetId, userText, _whoNameOf(senderId))) {
                 log('[备注] 记到照片 ' + _lp.assetId + ': ' + userText.slice(0, 40));
                 chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText, out: '挂到 1 张', note: true, photos: [(_lastPhoto.get(String(senderId)) || {}).relFile || ''] });
                 await replyTo(dest, '记下了 🐳 这事我记在那张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
@@ -2253,7 +2302,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                         const _hitNames = [];
                         for (const f of _same) {
                             const a = _byName.get(f.file);
-                            if (a && addNote(a.id, userText)) { _hitN++; _hitNames.push(a.file_name); }
+                            if (a && addNote(a.id, userText, _whoNameOf(senderId))) { _hitN++; _hitNames.push(a.file_name); }
                         }
                         if (_hitN) {
                             log('[备注] 按日期挂到 ' + _day + ' 共 ' + _hitN + ' 张: ' + _hitNames.join(', ') + ' | ' + userText.slice(0, 40));
