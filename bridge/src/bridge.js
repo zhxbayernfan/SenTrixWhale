@@ -545,7 +545,9 @@ async function shwSearch(query, who) {
             // [禁沿用] 本句自己带了时间词（17年/2017/1月1日/170101…）却解析失败时，
             // 绝不能拿上一轮的日期顶上——D31 就是这么把"17年德国"答成"25年4月30日"的。
             const _hasTimeWord = /(\d{2,4}\s*年|\d{1,2}\s*月|\d{1,2}\s*[日号]|\d{6}|\d{8}|\d{2}-\d{1,2}-\d{1,2})/.test(query);
-            if (!_hasTimeWord) {
+            // 只有"那天/那张/当时"才是接着上文说的；问"有没有语文老师的照片"不该被带跑
+            const _deictic = /那天|当时|那场|那次|那张|这几张|刚才那/.test(query);
+            if (!_hasTimeWord && _deictic) {
                 const _lt = _lastTimeOf.get(String(who));
                 if (_lt && Date.now() - _lt.at < 30 * 60 * 1000) { tr = _lt.tr; log('[时间] 沿用上文日期: ' + tr.label); }
             } else {
@@ -1326,6 +1328,8 @@ async function think(userText, who) {
         + '\n\n【证据优先】'
         + '\n· 【记忆证据】里有东西就正常答（谁/在哪/什么时候），不要先来一句"帮不上"。'
         + '\n· 【照片注记】是这张照片的事实，优先于画面描述；用户这次说的又优先于旧注记。'
+        + '\n· 证据里出现的人名（连"小学数学宋老师"这种写法也算）就是"有这个人"的证据——'
+        + '\n  问"有没有某老师的照片"，证据里有就直接答"有"，别答"没有"。'
         + '\n· 【别扯别的照片】回答"能不能 XX""你是谁"这类问题时，只回答问题本身，'
         + '不要主动列举库里的照片——用户没问哪张，就别把证据里的照片抖出来。'
         + '\n· 【小鲸是你的名字】"小鲸"是你自己的名字，不是用户的名字。用户叫你小鲸，不代表用户叫小鲸。'
@@ -1406,7 +1410,7 @@ async function think(userText, who) {
             _recentPhotos.set(String(who), merged);
             if (_isCountQ) {
                 const _d0 = String((hits.items[0] || {}).time || '').slice(0, 10);
-                _lastGroup.set(String(who), { date: _d0, items: hits.items.slice(0, 5) });
+                _lastGroup.set(String(who), { date: _d0, files: hits.items.map((x) => x.file).filter(Boolean).slice(0, 5) });
                 log('[最近] 记整组 ' + hits.items.length + ' 张（' + _d0 + '）');
             }
         }
@@ -2006,10 +2010,17 @@ const NOTES = path.join(ROOT, 'state', 'photo_notes.json');
 let photoNotes = {};
 try { photoNotes = JSON.parse(fs.readFileSync(NOTES, 'utf8')); } catch (e) { photoNotes = {}; }
 function saveNotes() { try { fs.writeFileSync(NOTES, JSON.stringify(photoNotes, null, 2)); } catch (e) { log('[备注] 写盘失败: ' + e.message); } }
-function addNote(assetId, text) {
+// 说话人名（用于注记落款）
+function _whoNameOf(qq) {
+    try { return (getWhoNote(String(qq)) || {}).name || ''; } catch (e) { return ''; }
+}
+
+function addNote(assetId, text, whoName) {
     if (!assetId || !text) return false;
-    const t = String(text).trim();
-    if (t.length < 6 || t.length > 120) return false;
+    const raw = String(text).trim();
+    if (raw.length < 6 || raw.length > 120) return false;
+    // [记谁说的] 注记是第一人称写的（"我和她去逛街"），不记说话人就会在别人提问时把"我"认错
+    const t = whoName ? `（${whoName}记）${raw}` : raw;
     const arr = photoNotes[assetId] || (photoNotes[assetId] = []);
     if (arr.includes(t)) return false;
     arr.push(t);
@@ -2109,8 +2120,10 @@ async function _handleInner(userText, senderId, dest, imgs) {
         // [记住整组] 计数轮不经过 think，这里把"哪天/哪个城市/哪几张"记下来，
         // 下一句"这三张"才有上下文可用（1210 实测：Q21 深圳 3 张没记住，
         // Q23"这三张"去检索 4/30 全库 5 张，把杭州那张也发了）
-        if (n > 0 && Array.isArray(_r.files) && _r.files.length) {
-            _lastGroup.set(String(senderId), { date: _date || _monthDay || '', scope: _scope || '', files: _r.files.slice(0, 6) });
+        // localIndex.count 返回的是 items，不是 files（1214 实测：D23「这三张」拿不到组，发了杭州那张）
+        const _grpFiles = (_r.items || []).map((x) => x.file).filter(Boolean);
+        if (n >= 2 && _grpFiles.length >= 2) {
+            _lastGroup.set(String(senderId), { date: _date || _monthDay || '', scope: _scope || '', files: _grpFiles.slice(0, 6) });
         }
         let reply = n > 0 ? `${_when}${_where}一共 ${n} 张` : `${_when}${_where}这个我没存到`;
         if (_person && n === 0) reply = `${_when}${_where}没找到有${personLabel(_person, _me && _me.name)}的照片`;
@@ -2442,7 +2455,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
         // [随聊注入] 刚聊过那张照片、这句又像在补故事 → 记到照片上，并当场接住。
         // 不接住的话模型会把这句判成"无关话题"，回一句"这个我帮不上"（1120 实测）。
         if (_lp && _lp.assetId && noteWorthy(userText)) {
-            if (addNote(_lp.assetId, userText)) {
+            if (addNote(_lp.assetId, userText, _whoNameOf(senderId))) {
                 log('[备注] 记到照片 ' + _lp.assetId + ': ' + userText.slice(0, 40));
                 chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText, out: '挂到 1 张', note: true, photos: [(_lastPhoto.get(String(senderId)) || {}).relFile || ''] });
                 await replyTo(dest, '记下了 🐳 这事我记在那张照片上了，下回聊到能想起来。', userText, { sticker: pickAckSticker() });
@@ -2464,7 +2477,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                 // 直接挂它最稳；语义检索会跑到白肠/别的地方（1210 实测）
                 if (!_tr2) {
                     const _rp = (_recentPhotos.get(String(senderId)) || [])[0];
-                    if (_rp && _rp.id && addNote(_rp.id, userText)) {
+                    if (_rp && _rp.id && addNote(_rp.id, userText, _whoNameOf(senderId))) {
                         log('[备注] 无日期挂到刚聊过的那张: ' + (_rp.file || _rp.id));
                         chatLog({ event: 'note', who: senderId, dest: dest.kind, in: userText,
                                   out: '挂到 1 张', note: true, photos: [_rp.file || _rp.id] });
@@ -2498,7 +2511,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                             }
                             if (_picked) {
                                 const a = _by0.get(_picked.file);
-                                if (a && addNote(a.id, userText)) { _n0 = 1; _names0.push(a.file_name); }
+                                if (a && addNote(a.id, userText, _whoNameOf(senderId))) { _n0 = 1; _names0.push(a.file_name); }
                             } else {
                                 log('[备注] 前 5 条都不匹配，不挂');
                             }
@@ -2537,7 +2550,7 @@ async function _handleInner(userText, senderId, dest, imgs) {
                         const _hitNames = [];
                         for (const f of _same) {
                             const a = _byName.get(f.file);
-                            if (a && addNote(a.id, userText)) { _hitN++; _hitNames.push(a.file_name); }
+                            if (a && addNote(a.id, userText, _whoNameOf(senderId))) { _hitN++; _hitNames.push(a.file_name); }
                         }
                         if (_hitN) {
                             log('[备注] 按日期挂到 ' + _day + ' 共 ' + _hitN + ' 张: ' + _hitNames.join(', ') + ' | ' + userText.slice(0, 40));
