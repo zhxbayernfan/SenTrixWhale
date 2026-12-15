@@ -33,8 +33,14 @@ const RUN_ID = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replac
 const OUT = arg('out', path.join(ROOT, 'state', 'dream', RUN_ID));
 
 const whoName = (w) => (w ? `主人(${String(w).slice(-4)})` : '?');
+function tsLabel(ts) {
+  const s = String(ts || '');
+  const d = new Date(s.replace(' ', 'T') + '+08:00');
+  const wd = ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
+  return s.slice(5, 16) + (wd ? ' 周' + wd : '');
+}
 function render(o) {
-  const t = String(o.ts || '').slice(5);
+  const t = tsLabel(o.ts);
   if (o.event === 'chat') return `[${t}] ${whoName(o.who)}: ${o.in || ''}\n[${t}] 鲸: ${o.out || ''}`;
   if (o.event === 'sticker') return `[${t}] (表情: ${o.name || ''})`;
   if (o.event === 'outreach') return `[${t}] (鲸主动): ${o.out || ''}`;
@@ -136,7 +142,7 @@ async function callModel(name, sys, user, maxTokens) {
   let audit = null;
   if (!NO_AUDIT) {
     const t0 = Date.now();
-    const r = await callModel(AUDIT_MODEL, AUDIT_SYS, `【候选画像】\n${candidate}\n\n【整理线索】\n${allClues}`, 2400);
+    const r = await callModel(AUDIT_MODEL, AUDIT_SYS, `【候选画像】\n${candidate}\n\n【整理线索】\n${allClues}`, 4000);
     audit = r.text;
     fs.writeFileSync(path.join(OUT, 'audit.json'), audit);
     console.log(`  [${AUDIT_MODEL}] 审核 ${((Date.now() - t0) / 1000).toFixed(0)}s ${audit.length}字`);
