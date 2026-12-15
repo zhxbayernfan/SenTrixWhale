@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+'use strict';
+// STW Dreaming：从 chatlog/feed 里归纳「关于主人」的长期画像。
+// 用法:
+//   node scripts/dreaming/run.js --feed <jsonl> [--model deepseek] [--auditModel deepseek]
+//        [--who 5363] [--days N] [--maxChars 1500] [--out <dir>] [--skip-qa] [--no-audit]
+// 整理位：cfg.dreaming.model（默认 deepseek）；审核位：cfg.dreaming.auditModel（默认 deepseek）。
+// 产出只写 state/dream/<runId>/，不碰 bridge/roles/about-you-*.md（人工批准后再落盘）。
+
+const fs = require('fs');
+const path = require('path');
+const { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS } = require('./prompts.js');
+
+const ROOT = path.join(__dirname, '..', '..');
+const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+
+function arg(name, def) {
+  const i = process.argv.indexOf('--' + name);
+  if (i >= 0 && i + 1 < process.argv.length && !process.argv[i + 1].startsWith('--')) return process.argv[i + 1];
+  if (i >= 0) return true;
+  return def;
+}
+const FEED = arg('feed', null);
+if (!FEED) { console.error('缺少 --feed <jsonl>'); process.exit(2); }
+const MODEL = arg('model', (cfg.dreaming && cfg.dreaming.model) || 'deepseek');
+const AUDIT_MODEL = arg('auditModel', (cfg.dreaming && cfg.dreaming.auditModel) || 'deepseek');
+const WHO = String(arg('who', '5363'));
+const DAYS = Number(arg('days', 0)) || 0;
+const MAX_CHARS = Number(arg('maxChars', (cfg.dreaming && cfg.dreaming.maxProfileChars) || 1500));
+const SKIP_QA = Boolean(arg('skip-qa', false));
+const NO_AUDIT = Boolean(arg('no-audit', false));
+const RUN_ID = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+const OUT = arg('out', path.join(ROOT, 'state', 'dream', RUN_ID));
+
+const whoName = (w) => (w ? `主人(${String(w).slice(-4)})` : '?');
+function render(o) {
+  const t = String(o.ts || '').slice(5);
+  if (o.event === 'chat') return `[${t}] ${whoName(o.who)}: ${o.in || ''}\n[${t}] 鲸: ${o.out || ''}`;
+  if (o.event === 'sticker') return `[${t}] (表情: ${o.name || ''})`;
+  if (o.event === 'outreach') return `[${t}] (鲸主动): ${o.out || ''}`;
+  return null;
+}
+function loadFeed() {
+  const lines = fs.readFileSync(FEED, 'utf8').split('\n').filter((x) => x.trim());
+  const rows = []; let inQa = false;
+  for (const line of lines) {
+    if (line.startsWith('//')) { inQa = SKIP_QA; continue; }   // QA 分界线：--skip-qa 时跳过其后的段
+    if (inQa) continue;
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    if (!o.ts) continue;
+    if (WHO !== 'all' && o.who && String(o.who) !== WHO && String(o.who).slice(-4) !== WHO) continue;
+    rows.push(o);
+  }
+  rows.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  if (DAYS > 0 && rows.length) {
+    const last = new Date(rows[rows.length - 1].ts.replace(' ', 'T') + '+08:00').getTime();
+    const cut = last - DAYS * 86400000;
+    return rows.filter((o) => new Date(o.ts.replace(' ', 'T') + '+08:00').getTime() >= cut);
+  }
+  return rows;
+}
+
+// 按天分组，再合并成 ≤4 天 / ≤12000 字符的块
+function chunksOf(rows) {
+  const byDay = new Map();
+  for (const o of rows) {
+    const d = String(o.ts).slice(0, 10);
+    const txt = render(o); if (!txt) continue;
+    if (!byDay.has(d)) byDay.set(d, []);
+    byDay.get(d).push(txt);
+  }
+  const days = [...byDay.keys()].sort();
+  const chunks = []; let cur = [], len = 0, from = null;
+  const flush = () => { if (cur.length) chunks.push({ from, to: cur[cur.length - 1].day, text: cur.map((x) => x.text).join('\n') }); cur = []; len = 0; };
+  for (const d of days) {
+    let text = byDay.get(d).join('\n');
+    const pieces = [];
+    while (text.length > 11000) { const cut = text.lastIndexOf('\n', 11000); pieces.push(text.slice(0, cut > 0 ? cut : 11000)); text = text.slice(cut > 0 ? cut + 1 : 11000); }
+    if (text) pieces.push(text);
+    for (const p of pieces) {
+      if (cur.length && (len + p.length > 12000 || cur.length >= 4)) flush();
+      if (!cur.length) from = d;
+      cur.push({ day: d, text: p }); len += p.length;
+    }
+  }
+  flush();
+  return chunks;
+}
+
+async function callModel(name, sys, user, maxTokens) {
+  const m = cfg.models && cfg.models[name];
+  if (!m) throw new Error('config.models 里没有 ' + name);
+  const isLocal = /127\.0\.0\.1|localhost/.test(m.baseUrl || '');
+  const body = {
+    model: m.model, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
+    max_tokens: maxTokens || 1600, temperature: 0.3,
+  };
+  const r = await fetch((m.baseUrl || 'https://api.deepseek.com/v1').replace(/\/$/, '') + '/chat/completions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (m.apiKey || 'none') },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(isLocal ? 900000 : 240000),
+  });
+  if (!r.ok) throw new Error(name + ' HTTP ' + r.status + ': ' + (await r.text()).slice(0, 200));
+  const j = await r.json();
+  return { text: String(j.choices?.[0]?.message?.content || '').trim(), usage: j.usage || {} };
+}
+
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const rows = loadFeed();
+  if (!rows.length) { console.error('feed 为空（检查 --who / --days）'); process.exit(1); }
+  const chunks = chunksOf(rows);
+  const range = { from: String(rows[0].ts).slice(0, 10), to: String(rows[rows.length - 1].ts).slice(0, 10) };
+  console.log(`[dream] ${rows.length} 条 / ${range.from}~${range.to} / ${chunks.length} 块 | 整理=${MODEL} 审核=${NO_AUDIT ? '-' : AUDIT_MODEL}`);
+  fs.writeFileSync(path.join(OUT, 'chunks.json'), JSON.stringify(chunks, null, 1));
+  fs.writeFileSync(path.join(OUT, 'run.json'), JSON.stringify({ runId: RUN_ID, feed: FEED, model: MODEL, auditModel: NO_AUDIT ? null : AUDIT_MODEL, who: WHO, range, rows: rows.length, chunks: chunks.length, maxChars: MAX_CHARS, createdAt: new Date().toISOString() }, null, 1));
+
+  // 1) 逐块抽线索
+  const clues = [];
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i];
+    const t0 = Date.now();
+    const r = await callModel(MODEL, CHUNK_SYS(c.from, c.to), c.text, 1600);
+    clues.push({ i: i + 1, from: c.from, to: c.to, clues: r.text });
+    console.log(`  [${MODEL}] 块 ${i + 1}/${chunks.length}  ${((Date.now() - t0) / 1000).toFixed(0)}s ${r.text.length}字`);
+    fs.writeFileSync(path.join(OUT, 'clues.json'), JSON.stringify(clues, null, 1));
+  }
+
+  // 2) 合并
+  const allClues = clues.map((c) => `## 第${c.i}段 ${c.from}~${c.to}\n${c.clues}`).join('\n\n');
+  const merged = await callModel(MODEL, MERGE_SYS(range.from, range.to, chunks.length), allClues, 2400);
+  const candidate = merged.text;
+  fs.writeFileSync(path.join(OUT, 'candidate.md'), candidate);
+  console.log(`  [${MODEL}] 合并 ${candidate.length}字`);
+
+  // 3) 审核（只审不写）
+  let audit = null;
+  if (!NO_AUDIT) {
+    const t0 = Date.now();
+    const r = await callModel(AUDIT_MODEL, AUDIT_SYS, `【候选画像】\n${candidate}\n\n【整理线索】\n${allClues}`, 2400);
+    audit = r.text;
+    fs.writeFileSync(path.join(OUT, 'audit.json'), audit);
+    console.log(`  [${AUDIT_MODEL}] 审核 ${((Date.now() - t0) / 1000).toFixed(0)}s ${audit.length}字`);
+  }
+
+  // 4) 成稿（常驻 prompt 的版本）
+  const prof = await callModel(MODEL, PROFILE_SYS(MAX_CHARS), `【候选画像（含证据）】\n${candidate}\n\n【审核意见】\n${audit || '（无）'}`, 2400);
+  const profile = prof.text;
+  fs.writeFileSync(path.join(OUT, 'profile.md'), profile);
+  console.log(`  [${MODEL}] 成稿 ${profile.length}字 -> ${path.join(OUT, 'profile.md')}`);
+  console.log(`完成：${OUT}`);
+})().catch((e) => { console.error('[dream] 失败:', e.message); process.exit(1); });
