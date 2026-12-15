@@ -62,6 +62,8 @@ const path = require('path');
 // ---------- 路径: 全部相对WHALE_HOME(跨平台口子) ----------
 const ROOT = process.env.WHALE_HOME || path.join(__dirname, '..', '..');
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+// [QA 沙箱] STW_SHW_BASE 把 SHW 地址指到副本实例（QA 不动生产库）
+if (process.env.STW_SHW_BASE) cfg.shw = Object.assign({}, cfg.shw, { apiBase: process.env.STW_SHW_BASE });
 const LOG = path.join(ROOT, 'state', 'bridge.log');
 fs.mkdirSync(path.join(ROOT, 'state'), { recursive: true });
 
