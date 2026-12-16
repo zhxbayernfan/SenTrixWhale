@@ -1275,6 +1275,15 @@ async function think(userText, who) {
     const _idHint = identityHint(userText, who);
     if (_idHint) sys = sys + _idHint;
     sys = filterSurrogates(sys);
+    // [Dreaming] 长期画像（about-you-<QQ后4位>.md）：整篇注入；文件不存在就跳过。
+    // 角色卡管「她是谁」，这里管「你是什么样的人」；不是本轮证据，也不能压过本轮照片证据。
+    try {
+        const _selfCard = path.join(ROOT, 'bridge', 'roles', `about-you-${String(who).slice(-4)}.md`);
+        if (fs.existsSync(_selfCard)) {
+            const _selfText = fs.readFileSync(_selfCard, 'utf8').trim();
+            if (_selfText) sys = sys + '\n\n【关于你（长期记忆，不是本轮证据）】\n' + filterSurrogates(_selfText.slice(0, 2000));
+        }
+    } catch (e) { /* 画像读取失败不影响回答 */ }
 
     // 这一轮聊到的照片，累积进去给下一轮做指代用。
     // 必须累积不能覆盖：连着聊德国、广州、深圳，覆盖只剩最后一张，
