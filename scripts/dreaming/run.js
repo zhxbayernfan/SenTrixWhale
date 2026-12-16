@@ -9,7 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS } = require('./prompts.js');
+const { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS, FOCUS_DEFS } = require('./prompts.js');
 
 const ROOT = path.join(__dirname, '..', '..');
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
@@ -29,6 +29,7 @@ const DAYS = Number(arg('days', 0)) || 0;
 const MAX_CHARS = Number(arg('maxChars', (cfg.dreaming && cfg.dreaming.maxProfileChars) || 1500));
 const SKIP_QA = Boolean(arg('skip-qa', false));
 const REUSE = arg('reuse', null);   // 复用已有 run 目录的 chunks/clues，只重跑合并/审核/成稿
+const NO_FOCUS = Boolean(arg('no-focus', false));   // 不做焦点推断
 const NO_AUDIT = Boolean(arg('no-audit', false));
 const RUN_ID = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
 const OUT = arg('out', path.join(ROOT, 'state', 'dream', RUN_ID));
@@ -146,8 +147,29 @@ async function callModel(name, sys, user, maxTokens) {
     }
   }
 
+  // 1.5) 焦点推断：把相关原句单独喂一遍（小模型只答一个小问题）
+  let focusText = '';
+  if (!NO_FOCUS) {
+    const lines = chunks.map((c) => c.text).join('\n').split('\n');
+    const focus = [];
+    for (const f of FOCUS_DEFS) {
+      const picked = [];
+      for (let i = 0; i < lines.length; i++) {
+        if (f.re.test(lines[i])) picked.push(...lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 3)));
+      }
+      const text = [...new Set(picked)].join('\n');
+      if (!text) { focus.push({ name: f.name, text: '（没找到相关句子）', lines: 0 }); continue; }
+      const t0 = Date.now();
+      const r = await callModel(MODEL, f.sys, text, 800);
+      focus.push({ name: f.name, text: r.text, lines: text.length });
+      console.log(`  [${MODEL}] 焦点 ${f.name}  ${((Date.now() - t0) / 1000).toFixed(0)}s ${r.text.length}字`);
+    }
+    fs.writeFileSync(path.join(OUT, 'focus.json'), JSON.stringify(focus, null, 1));
+    focusText = focus.map((f) => `## ${f.name}\n${f.text}`).join('\n\n');
+  }
   // 2) 合并
-  const allClues = clues.map((c) => `## 第${c.i}段 ${c.from}~${c.to}\n${c.clues}`).join('\n\n');
+  const allClues = clues.map((c) => `## 第${c.i}段 ${c.from}~${c.to}\n${c.clues}`).join('\n\n')
+    + (focusText ? `\n\n## 重点推断（从原句直接核对过，合并时优先采用）\n${focusText}` : '');
   const merged = await callModel(MODEL, MERGE_SYS(range.from, range.to, chunks.length), allClues, 4000);
   const candidate = merged.text;
   fs.writeFileSync(path.join(OUT, 'candidate.md'), candidate);
