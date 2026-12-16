@@ -9,7 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS, FOCUS_DEFS } = require('./prompts.js');
+const { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS, FOCUS_DEFS, DAILY_SYS } = require('./prompts.js');
 
 const ROOT = path.join(__dirname, '..', '..');
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
@@ -31,6 +31,8 @@ const SKIP_QA = Boolean(arg('skip-qa', false));
 const REUSE = arg('reuse', null);   // 复用已有 run 目录的 chunks/clues，只重跑合并/审核/成稿
 const NO_FOCUS = Boolean(arg('no-focus', false));   // 不做焦点推断
 const NO_AUDIT = Boolean(arg('no-audit', false));
+const DAILY = Boolean(arg('daily', false)) || String(arg('mode', '')) === 'daily';
+const BASE = arg('base', null);   // daily 的现行画像
 const RUN_ID = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
 const OUT = arg('out', path.join(ROOT, 'state', 'dream', RUN_ID));
 
@@ -116,6 +118,38 @@ async function callModel(name, sys, user, maxTokens) {
   fs.mkdirSync(OUT, { recursive: true });
   const rows = loadFeed();
   if (!rows.length) { console.error('feed 为空（检查 --who / --days）'); process.exit(1); }
+  if (DAILY) {
+    if (!BASE) { console.error('daily 需要 --base <现行画像.md>'); process.exit(2); }
+    const baseProfile = fs.readFileSync(path.resolve(BASE), 'utf8').trim();
+    const todayText = rows.map(render).filter(Boolean).join('\n');
+    const dates = [...new Set(rows.map((r) => String(r.ts).slice(0, 10)))];
+    const dateLabel = dates.length > 1 ? `${dates[0]}~${dates[dates.length - 1]}` : dates[0];
+    const t0 = Date.now();
+    const r = await callModel(MODEL, DAILY_SYS(baseProfile, todayText, dateLabel), '请按格式输出。', 2000);
+    const out = r.text.trim();
+    let newProfile = baseProfile; let changed = []; const changes = [];
+    if (!/^NONE\b/i.test(out)) {
+      const re = /@@\s*([^\n@]+?)\s*@@[^\n]*\n([\s\S]*?)(?=\n@@|\s*$)/g;
+      let m;
+      while ((m = re.exec(out)) !== null) {
+        const name = m[1].trim(); const body = m[2].trim();
+        const heading = '## ' + name;
+        const idx = newProfile.indexOf(heading);
+        if (idx < 0) { changes.push({ name, ok: false }); continue; }
+        const start = idx + heading.length;
+        const next = newProfile.indexOf('\n## ', start);
+        const end = next < 0 ? newProfile.length : next;
+        newProfile = newProfile.slice(0, start) + '\n' + body + '\n' + (next < 0 ? '' : newProfile.slice(next));
+        changes.push({ name, ok: true });
+      }
+      changed = changes.filter((c) => c.ok).map((c) => c.name);
+    }
+    fs.writeFileSync(path.join(OUT, 'profile.md'), newProfile + '\n');
+    fs.writeFileSync(path.join(OUT, 'daily.json'), JSON.stringify({ runId: RUN_ID, mode: 'daily', base: BASE, model: MODEL, date: dateLabel, rows: rows.length, changed, raw: out, at: new Date().toISOString() }, null, 1));
+    console.log(`[dream] daily ${dateLabel} | ${rows.length} 条 | 改: ${changed.length ? changed.join('/') : 'NONE'} | ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+    console.log(`  -> ${path.join(OUT, 'profile.md')}`);
+    return;
+  }
   let chunks, range;
   if (REUSE) {
     const dir = path.resolve(REUSE);

@@ -15,6 +15,9 @@ node scripts/dreaming/run.js --feed ~/SenTrixWhale/state/chat_log_sentrix.jsonl 
 - 输入：`--feed`（jsonl，chatlog 样式，字段 event/who/ts/in/out/name）；`--who 5363`（默认只取一个主人，`all` 不过滤）；`--days N` 最近 N 天。
 - `--skip-qa`：跳过 `//...` 分界线之后的内容（STW chatlog 里混着 QA，必须跳过；家人鲸 feed 不用）。
 - `--no-audit`：不跑审核位（调试用）。
+- **日更**（新增）：`node scripts/dreaming/run.js --feed <当天.jsonl> --who 5363 --model local-9b --daily --base bridge/roles/about-you-5363.md`
+  - 输出 `profile.md`（NONE 时与 base 相同）和 `daily.json`（改的节名 + 原始输出）；
+  - 日更只输出「要改的节的完整条目」，脚本按 `@@节名@@` 替换，最多改两节；不做完整重写。
 
 ## 产出
 

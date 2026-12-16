@@ -86,4 +86,23 @@ const FOCUS_DEFS = [
   },
 ];
 
-module.exports = { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS, FOCUS_DEFS };
+
+// 日更：现行画像 + 今天的事 → NONE 或「改完后的完整节」。
+const DAILY_SYS = (profile, today, date) => `【现行画像】
+${profile}
+
+【今天的事】（${date}，带时间与周几）
+${today}
+
+请只判断：今天的聊天有没有让画像「改一下」的东西？
+可以改的：新增长期习惯/作息变化、住址或上班地或常去地点变化、长期关系/称呼变化、对旧说法的更正、给已有条目补充今天的日期证据。
+只是今天偶发的不改（请假、迟到、发烧、吃了什么、一次性事件）。
+若今天某行为已有条目提到，把今天日期加进那条的「依据」（按升序、去重）；累计 ≥3 个不同日期改「确定」，否则维持或标（可能）并标「偶发」。
+输出（只输出这些，不要解释、不要思考过程）：
+NONE
+或
+@@节名@@
+- ……（置信：…｜依据：…）
+（给出这一节改完后的**完整条目**；没变的节不要输出；最多改两节。）`;
+
+module.exports = { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS, FOCUS_DEFS, DAILY_SYS };
