@@ -139,7 +139,7 @@ async function callModel(name, sys, user, maxTokens) {
     for (let i = 0; i < chunks.length; i++) {
       const c = chunks[i];
       const t0 = Date.now();
-      const r = await callModel(MODEL, CHUNK_SYS(c.from, c.to), c.text, 1600);
+      const r = await callModel(MODEL, CHUNK_SYS(c.from, c.to), c.text, 2200);
       clues.push({ i: i + 1, from: c.from, to: c.to, clues: r.text });
       console.log(`  [${MODEL}] 块 ${i + 1}/${chunks.length}  ${((Date.now() - t0) / 1000).toFixed(0)}s ${r.text.length}字`);
       fs.writeFileSync(path.join(OUT, 'clues.json'), JSON.stringify(clues, null, 1));
@@ -148,7 +148,7 @@ async function callModel(name, sys, user, maxTokens) {
 
   // 2) 合并
   const allClues = clues.map((c) => `## 第${c.i}段 ${c.from}~${c.to}\n${c.clues}`).join('\n\n');
-  const merged = await callModel(MODEL, MERGE_SYS(range.from, range.to, chunks.length), allClues, 2400);
+  const merged = await callModel(MODEL, MERGE_SYS(range.from, range.to, chunks.length), allClues, 4000);
   const candidate = merged.text;
   fs.writeFileSync(path.join(OUT, 'candidate.md'), candidate);
   console.log(`  [${MODEL}] 合并 ${candidate.length}字`);
@@ -164,7 +164,7 @@ async function callModel(name, sys, user, maxTokens) {
   }
 
   // 4) 成稿（常驻 prompt 的版本）
-  const prof = await callModel(MODEL, PROFILE_SYS(MAX_CHARS), `【候选画像（含证据）】\n${candidate}\n\n【审核意见】\n${audit || '（无）'}`, 2400);
+  const prof = await callModel(MODEL, PROFILE_SYS(MAX_CHARS), `【候选画像（含证据）】\n${candidate}\n\n【审核意见】\n${audit || '（无）'}`, 3000);
   const profile = prof.text;
   fs.writeFileSync(path.join(OUT, 'profile.md'), profile);
   console.log(`  [${MODEL}] 成稿 ${profile.length}字 -> ${path.join(OUT, 'profile.md')}`);
