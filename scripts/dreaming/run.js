@@ -28,6 +28,7 @@ const WHO = String(arg('who', '5363'));
 const DAYS = Number(arg('days', 0)) || 0;
 const MAX_CHARS = Number(arg('maxChars', (cfg.dreaming && cfg.dreaming.maxProfileChars) || 1500));
 const SKIP_QA = Boolean(arg('skip-qa', false));
+const REUSE = arg('reuse', null);   // 复用已有 run 目录的 chunks/clues，只重跑合并/审核/成稿
 const NO_AUDIT = Boolean(arg('no-audit', false));
 const RUN_ID = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
 const OUT = arg('out', path.join(ROOT, 'state', 'dream', RUN_ID));
@@ -114,21 +115,35 @@ async function callModel(name, sys, user, maxTokens) {
   fs.mkdirSync(OUT, { recursive: true });
   const rows = loadFeed();
   if (!rows.length) { console.error('feed 为空（检查 --who / --days）'); process.exit(1); }
-  const chunks = chunksOf(rows);
-  const range = { from: String(rows[0].ts).slice(0, 10), to: String(rows[rows.length - 1].ts).slice(0, 10) };
+  let chunks, range;
+  if (REUSE) {
+    const dir = path.resolve(REUSE);
+    chunks = JSON.parse(fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8'));
+    range = { from: String(rows[0].ts).slice(0, 10), to: String(rows[rows.length - 1].ts).slice(0, 10) };
+    console.log('[dream] 复用切块:', dir, chunks.length, '块');
+  } else {
+    chunks = chunksOf(rows);
+    range = { from: String(rows[0].ts).slice(0, 10), to: String(rows[rows.length - 1].ts).slice(0, 10) };
+  }
   console.log(`[dream] ${rows.length} 条 / ${range.from}~${range.to} / ${chunks.length} 块 | 整理=${MODEL} 审核=${NO_AUDIT ? '-' : AUDIT_MODEL}`);
   fs.writeFileSync(path.join(OUT, 'chunks.json'), JSON.stringify(chunks, null, 1));
   fs.writeFileSync(path.join(OUT, 'run.json'), JSON.stringify({ runId: RUN_ID, feed: FEED, model: MODEL, auditModel: NO_AUDIT ? null : AUDIT_MODEL, who: WHO, range, rows: rows.length, chunks: chunks.length, maxChars: MAX_CHARS, createdAt: new Date().toISOString() }, null, 1));
 
-  // 1) 逐块抽线索
-  const clues = [];
-  for (let i = 0; i < chunks.length; i++) {
-    const c = chunks[i];
-    const t0 = Date.now();
-    const r = await callModel(MODEL, CHUNK_SYS(c.from, c.to), c.text, 1600);
-    clues.push({ i: i + 1, from: c.from, to: c.to, clues: r.text });
-    console.log(`  [${MODEL}] 块 ${i + 1}/${chunks.length}  ${((Date.now() - t0) / 1000).toFixed(0)}s ${r.text.length}字`);
+  // 1) 逐块抽线索（--reuse 时直接读上一轮的）
+  let clues = [];
+  if (REUSE) {
+    clues = JSON.parse(fs.readFileSync(path.join(path.resolve(REUSE), 'clues.json'), 'utf8'));
+    console.log('[dream] 复用线索:', clues.length, '块');
     fs.writeFileSync(path.join(OUT, 'clues.json'), JSON.stringify(clues, null, 1));
+  } else {
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      const t0 = Date.now();
+      const r = await callModel(MODEL, CHUNK_SYS(c.from, c.to), c.text, 1600);
+      clues.push({ i: i + 1, from: c.from, to: c.to, clues: r.text });
+      console.log(`  [${MODEL}] 块 ${i + 1}/${chunks.length}  ${((Date.now() - t0) / 1000).toFixed(0)}s ${r.text.length}字`);
+      fs.writeFileSync(path.join(OUT, 'clues.json'), JSON.stringify(clues, null, 1));
+    }
   }
 
   // 2) 合并
