@@ -33,8 +33,29 @@ const NO_FOCUS = Boolean(arg('no-focus', false));   // 不做焦点推断
 const NO_AUDIT = Boolean(arg('no-audit', false));
 const DAILY = Boolean(arg('daily', false)) || String(arg('mode', '')) === 'daily';
 const BASE = arg('base', null);   // daily 的现行画像
-const RUN_ID = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+const RUN_ID = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
 const OUT = arg('out', path.join(ROOT, 'state', 'dream', RUN_ID));
+
+// 日更的「安全合并」：模型只回改动/新增的条目时，不丢原条目。
+function splitItems(body) {
+  return String(body || '').split(/\n/).map((l) => l.trim())
+    .filter((l) => l && !/^## /.test(l) && !/^[（(]?暂无/.test(l))
+    .map((l) => l.replace(/^[-*]\s+/, '').trim());
+}
+function mergeSection(origBody, newBody) {
+  const orig = splitItems(origBody), neu = splitItems(newBody);
+  if (!orig.length) return neu.map((x) => '- ' + x).join('\n');
+  if (!neu.length) return orig.map((x) => '- ' + x).join('\n');
+  const used = new Set();
+  const out = orig.map((o) => {
+    const key = o.slice(0, 10);
+    const i = neu.findIndex((n, j) => !used.has(j) && (n.startsWith(key) || o.startsWith(n.slice(0, 10))));
+    if (i >= 0) { used.add(i); return '- ' + neu[i]; }
+    return '- ' + o;
+  });
+  neu.forEach((n, i) => { if (!used.has(i)) out.push('- ' + n); });
+  return out.join('\n');
+}
 
 const whoName = (w) => (w ? `主人(${String(w).slice(-4)})` : '?');
 function tsLabel(ts) {
@@ -139,7 +160,9 @@ async function callModel(name, sys, user, maxTokens) {
         const start = idx + heading.length;
         const next = newProfile.indexOf('\n## ', start);
         const end = next < 0 ? newProfile.length : next;
-        newProfile = newProfile.slice(0, start) + '\n' + body + '\n' + (next < 0 ? '' : newProfile.slice(next));
+        const origBody = newProfile.slice(start, end).trim();
+        const mergedBody = mergeSection(origBody, body);
+        newProfile = newProfile.slice(0, start) + '\n' + mergedBody + '\n' + (next < 0 ? '' : newProfile.slice(next));
         changes.push({ name, ok: true });
       }
       changed = changes.filter((c) => c.ok).map((c) => c.name);
