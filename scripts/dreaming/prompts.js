@@ -86,4 +86,24 @@ const FOCUS_DEFS = [
   },
 ];
 
-module.exports = { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS, FOCUS_DEFS };
+
+// 日更：现行画像 + 今天的事 → NONE 或「只补了日期/口味证据的节」。
+// 1216 定：日更不新增结论；新增只能是已有条目的证据追加（深夜猫/上下班时间），口味最多补一点。
+const DAILY_SYS = (profile, today, date) => `【现行画像】
+${profile}
+
+【今天的事】（${date}，带时间与周几）
+${today}
+
+今天只做「给已有条目补证据」，**不新增结论、不改写、不删**。
+- 今天的聊天如果印证了画像里已有的某条（如凌晨活动/被猫吵醒/上下班时间），把今天的日期加进那条的「依据」（升序、去重），其余文字原样保留；日期 ≥3 个不同日期可改「确定」。
+- 「口味/饮食」最多允许新增一条很短的食物口味证据（只限口味），其它主题一律不新增。
+- 没有可补的就输出 NONE。
+输出（只输出这些，不要解释、不要思考过程）：
+NONE
+或
+@@节名@@
+- ……（这一节改完后的**全部条目**；只把日期补进去）
+（只输出改过的节；最多两节。）
+`;
+module.exports = { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS, FOCUS_DEFS, DAILY_SYS };
