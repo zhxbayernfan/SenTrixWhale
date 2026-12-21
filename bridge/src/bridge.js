@@ -1311,6 +1311,17 @@ async function think(userText, who) {
     if (_idHint) sys = sys + _idHint;
     sys = filterSurrogates(sys);
 
+    // [Dreaming] 长期画像（about-you-<QQ后4位>.md）：整篇注入；文件不存在就跳过。
+    // 画像由 Dreaming 流程维护；每日 Dreaming 的模型步骤由 9B 模型执行。
+    // 角色卡管「她是谁」，这里管「你是什么样的人」；不是本轮证据，也不能压过本轮照片证据。
+    try {
+        const _selfCard = path.join(ROOT, 'bridge', 'roles', `about-you-${String(who).slice(-4)}.md`);
+        if (fs.existsSync(_selfCard)) {
+            const _selfText = fs.readFileSync(_selfCard, 'utf8').trim();
+            if (_selfText) sys = sys + '\n\n【关于你（长期记忆，不是本轮证据）】\n' + filterSurrogates(_selfText.slice(0, 2000));
+        }
+    } catch (e) { /* 画像读取失败不影响回答 */ }
+
     // 这一轮聊到的照片，累积进去给下一轮做指代用。
     // 必须累积不能覆盖：连着聊德国、广州、深圳，覆盖只剩最后一张，
     // 用户问"这三张"就指不全（1120 实测）。
@@ -2569,6 +2580,25 @@ async function replyTo(dest, text, userInput, opts) {
     if (!r.ok) log('[发送失败->' + dest.id + '] ' + r.status);
 }
 
+// [Dreaming] 日报是纯文本通知，不走 replyTo —— 不挂表情、不改口癖、不记 chatlog。
+// 发送失败要抛出去，让每日循环重试；成功返回 OneBot 的响应（里面有 message_id）。
+async function sendPrivateText(who, text) {
+    const dest = { kind: 'private', id: String(who) };
+    const msg = [{ type: 'text', data: { text: String(text == null ? '' : text) } }];
+    if (_sendSink) { _sendSink(msg, dest); return { message_id: null, sink: true }; }
+    const r = await fetch(cfg.napcat.httpUrl + '/send_private_msg', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.napcat.accessToken },
+        body: JSON.stringify({ user_id: Number(who), message: msg }),
+        signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error('send_private_msg HTTP ' + r.status);
+    let j = null;
+    try { j = await r.json(); } catch (e) { /* 有些实现不回 JSON，HTTP 200 就当已发 */ }
+    if (j && j.retcode != null && Number(j.retcode) !== 0) throw new Error('send_private_msg retcode ' + j.retcode);
+    return j || {};
+}
+
 // ---------- 启动 ----------
 if (!process.env.STW_NO_CONNECT) {
     log("[启动] SenTrixWhale bridge pid=" + process.pid + " | 模型=本地(无API费用) | SHW检索=启用");
@@ -2601,11 +2631,20 @@ if (!process.env.STW_NO_CONNECT) {
         } catch (e) {}
     });
     connect();
+    // [Dreaming] 每日 Dreaming 的模型步骤由 9B 模型执行（config.dreaming.daily.model=local-9b）。
+    // 每日 23:20 整理、23:30 纯文本私聊报告；第一段不写 about-you；开关在 config.dreaming.daily。
+    // 本分支只保留入口与流程代码；LLM 在子进程里跑，不堵 bridge。
+    try {
+        const { startDailyLoop } = require(path.join(ROOT, 'scripts', 'dreaming', 'daily_loop.js'));
+        startDailyLoop({ root: ROOT, cfg, send: sendPrivateText, log });
+    } catch (e) {
+        log('[Dreaming] 启动每日循环失败: ' + e.message);
+    }
 } else {
     log("[测试] STW_NO_CONNECT=1, 跳过 WS 连接");
 }
 // [测试用] 导出以便无 QQ 环境跑通链路
 module.exports = {
-    setSendSink, handle, connect, classifyIntent,
+    setSendSink, handle, connect, classifyIntent, sendPrivateText,
     _resetHistory: () => { for (const k in chatHistory) delete chatHistory[k]; } };
 
