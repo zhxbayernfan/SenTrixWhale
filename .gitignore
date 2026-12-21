@@ -28,6 +28,8 @@ state/qa_log.jsonl
 *.backup_*
 *.bak
 *.backup
+# config.bak-*.json 等带 apiKey/accessToken 的本地备份，禁止入库
+*.bak-*
 
 # 表情包
 bridge/stickers/
