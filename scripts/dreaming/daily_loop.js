@@ -225,7 +225,7 @@ function readDailyConfig(cfg) {
     }
     return {
         enabled: d.enabled === true,
-        model: d.model || 'local-9b',
+        model: d.model || 'deepseek',   // DSAPI 分支默认；9B 分支用 config 指定 local-9b
         who,
         reportTo,
         runAt: d.runAt || '23:20',

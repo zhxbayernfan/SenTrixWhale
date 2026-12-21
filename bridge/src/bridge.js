@@ -2759,9 +2759,9 @@ if (!process.env.STW_NO_CONNECT) {
         } catch (e) {}
     });
     connect();
-    // [Dreaming] 每日 Dreaming 的模型步骤由 9B 模型执行（config.dreaming.daily.model=local-9b）。
+    // [Dreaming] 本分支由 DSAPI 自主执行每日 Dreaming；模型步骤用 deepseek（config.dreaming.daily.model=deepseek）。
     // 每日 23:20 整理、23:30 纯文本私聊报告；第一段不写 about-you；开关在 config.dreaming.daily。
-    // 本分支只保留入口与流程代码；LLM 在子进程里跑，不堵 bridge。
+    // 9B 分支的 daily 模型是 local-9b、prompt 更保守；两边不要混用。LLM 在子进程里跑，不堵 bridge。
     try {
         const { startDailyLoop } = require(path.join(ROOT, 'scripts', 'dreaming', 'daily_loop.js'));
         startDailyLoop({ root: ROOT, cfg, send: sendPrivateText, log });
