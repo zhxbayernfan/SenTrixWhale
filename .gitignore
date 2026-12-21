@@ -50,3 +50,6 @@ __pycache__/
 logs/
 # NapCat 登录设备信息
 data/0/
+
+# config.bak-*.json 等带 apiKey/accessToken 的本地备份，禁止入库
+*.bak-*

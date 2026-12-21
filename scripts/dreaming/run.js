@@ -9,7 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS, FOCUS_DEFS } = require('./prompts.js');
+const { CHUNK_SYS, MERGE_SYS, AUDIT_SYS, PROFILE_SYS, FOCUS_DEFS, DAILY_SYS } = require('./prompts.js');
 
 const ROOT = path.join(__dirname, '..', '..');
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
@@ -31,8 +31,31 @@ const SKIP_QA = Boolean(arg('skip-qa', false));
 const REUSE = arg('reuse', null);   // 复用已有 run 目录的 chunks/clues，只重跑合并/审核/成稿
 const NO_FOCUS = Boolean(arg('no-focus', false));   // 不做焦点推断
 const NO_AUDIT = Boolean(arg('no-audit', false));
-const RUN_ID = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+const DAILY = Boolean(arg('daily', false)) || String(arg('mode', '')) === 'daily';
+const BASE = arg('base', null);   // daily 的现行画像
+const RUN_ID = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
 const OUT = arg('out', path.join(ROOT, 'state', 'dream', RUN_ID));
+
+// 日更的「安全合并」：模型只回改动/新增的条目时，不丢原条目。
+function splitItems(body) {
+  return String(body || '').split(/\n/).map((l) => l.trim())
+    .filter((l) => l && !/^## /.test(l) && !/^[（(]?暂无/.test(l))
+    .map((l) => l.replace(/^[-*]\s+/, '').trim());
+}
+function mergeSection(origBody, newBody) {
+  const orig = splitItems(origBody), neu = splitItems(newBody);
+  if (!orig.length) return neu.map((x) => '- ' + x).join('\n');
+  if (!neu.length) return orig.map((x) => '- ' + x).join('\n');
+  const used = new Set();
+  const out = orig.map((o) => {
+    const key = o.slice(0, 10);
+    const i = neu.findIndex((n, j) => !used.has(j) && (n.startsWith(key) || o.startsWith(n.slice(0, 10))));
+    if (i >= 0) { used.add(i); return '- ' + neu[i]; }
+    return '- ' + o;
+  });
+  neu.forEach((n, i) => { if (!used.has(i)) out.push('- ' + n); });
+  return out.join('\n');
+}
 
 const whoName = (w) => (w ? `主人(${String(w).slice(-4)})` : '?');
 function tsLabel(ts) {
@@ -98,11 +121,14 @@ function chunksOf(rows) {
 async function callModel(name, sys, user, maxTokens) {
   const m = cfg.models && cfg.models[name];
   if (!m) throw new Error('config.models 里没有 ' + name);
-  const isLocal = /127\.0\.0\.1|localhost/.test(m.baseUrl || '');
+  const isLocal = m.provider === 'local' || /127\.0\.0\.1|localhost/.test(m.baseUrl || '');
   const body = {
     model: m.model, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
     max_tokens: maxTokens || 1600, temperature: 0.3,
   };
+  // 本地 Qwen3.5 / Qwen4 的思维链会吃光 max_tokens（chunk 0 字）；整理位和审核位都关思考。
+  // 云端 DeepSeek 不加这个字段。
+  if (isLocal) body.chat_template_kwargs = { enable_thinking: false };
   const r = await fetch((m.baseUrl || 'https://api.deepseek.com/v1').replace(/\/$/, '') + '/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (m.apiKey || 'none') },
     body: JSON.stringify(body), signal: AbortSignal.timeout(isLocal ? 900000 : 240000),
@@ -116,6 +142,40 @@ async function callModel(name, sys, user, maxTokens) {
   fs.mkdirSync(OUT, { recursive: true });
   const rows = loadFeed();
   if (!rows.length) { console.error('feed 为空（检查 --who / --days）'); process.exit(1); }
+  if (DAILY) {
+    if (!BASE) { console.error('daily 需要 --base <现行画像.md>'); process.exit(2); }
+    const baseProfile = fs.readFileSync(path.resolve(BASE), 'utf8').trim();
+    const todayText = rows.map(render).filter(Boolean).join('\n');
+    const dates = [...new Set(rows.map((r) => String(r.ts).slice(0, 10)))];
+    const dateLabel = dates.length > 1 ? `${dates[0]}~${dates[dates.length - 1]}` : dates[0];
+    const t0 = Date.now();
+    const r = await callModel(MODEL, DAILY_SYS(baseProfile, todayText, dateLabel), '请按格式输出。', 2000);
+    const out = r.text.trim();
+    let newProfile = baseProfile; let changed = []; const changes = [];
+    if (!/^NONE\b/i.test(out)) {
+      const re = /@@\s*([^\n@]+?)\s*@@[^\n]*\n([\s\S]*?)(?=\n@@|\s*$)/g;
+      let m;
+      while ((m = re.exec(out)) !== null) {
+        const name = m[1].trim(); const body = m[2].trim();
+        const heading = '## ' + name;
+        const idx = newProfile.indexOf(heading);
+        if (idx < 0) { changes.push({ name, ok: false }); continue; }
+        const start = idx + heading.length;
+        const next = newProfile.indexOf('\n## ', start);
+        const end = next < 0 ? newProfile.length : next;
+        const origBody = newProfile.slice(start, end).trim();
+        const mergedBody = mergeSection(origBody, body);
+        newProfile = newProfile.slice(0, start) + '\n' + mergedBody + '\n' + (next < 0 ? '' : newProfile.slice(next));
+        changes.push({ name, ok: true });
+      }
+      changed = changes.filter((c) => c.ok).map((c) => c.name);
+    }
+    fs.writeFileSync(path.join(OUT, 'profile.md'), newProfile + '\n');
+    fs.writeFileSync(path.join(OUT, 'daily.json'), JSON.stringify({ runId: RUN_ID, mode: 'daily', base: BASE, model: MODEL, date: dateLabel, rows: rows.length, changed, raw: out, at: new Date().toISOString() }, null, 1));
+    console.log(`[dream] daily ${dateLabel} | ${rows.length} 条 | 改: ${changed.length ? changed.join('/') : 'NONE'} | ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+    console.log(`  -> ${path.join(OUT, 'profile.md')}`);
+    return;
+  }
   let chunks, range;
   if (REUSE) {
     const dir = path.resolve(REUSE);
