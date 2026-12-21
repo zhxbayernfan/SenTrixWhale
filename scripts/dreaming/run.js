@@ -121,11 +121,14 @@ function chunksOf(rows) {
 async function callModel(name, sys, user, maxTokens) {
   const m = cfg.models && cfg.models[name];
   if (!m) throw new Error('config.models 里没有 ' + name);
-  const isLocal = /127\.0\.0\.1|localhost/.test(m.baseUrl || '');
+  const isLocal = m.provider === 'local' || /127\.0\.0\.1|localhost/.test(m.baseUrl || '');
   const body = {
     model: m.model, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
     max_tokens: maxTokens || 1600, temperature: 0.3,
   };
+  // 本地 Qwen3.5 / Qwen4 的思维链会吃光 max_tokens（chunk 0 字）；整理位和审核位都关思考。
+  // 云端 DeepSeek 不加这个字段。
+  if (isLocal) body.chat_template_kwargs = { enable_thinking: false };
   const r = await fetch((m.baseUrl || 'https://api.deepseek.com/v1').replace(/\/$/, '') + '/chat/completions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (m.apiKey || 'none') },
     body: JSON.stringify(body), signal: AbortSignal.timeout(isLocal ? 900000 : 240000),
