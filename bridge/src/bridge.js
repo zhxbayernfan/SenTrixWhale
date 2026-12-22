@@ -61,7 +61,8 @@ const path = require('path');
 
 // ---------- 路径: 全部相对WHALE_HOME(跨平台口子) ----------
 const ROOT = process.env.WHALE_HOME || path.join(__dirname, '..', '..');
-const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+const _atmCfgFile = process.env.STW_CONFIG || (fs.existsSync(path.join(ROOT, 'config.atm.json')) ? 'config.atm.json' : 'config.json');
+const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, _atmCfgFile), 'utf8'));
 // [QA 沙箱] STW_SHW_BASE 把 SHW 地址指到副本实例（QA 不动生产库）
 if (process.env.STW_SHW_BASE) cfg.shw = Object.assign({}, cfg.shw, { apiBase: process.env.STW_SHW_BASE });
 const LOG = path.join(ROOT, 'state', 'bridge.log');
@@ -940,7 +941,77 @@ function filterSurrogates(str) {
               .replace(/[^\u0000-\u007F\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/g, '');
 }
 
+// ---------- ATM-Bench clean QA path ----------
+// Dedicated local-only QA path: always retrieve SHW, no family/security/intent/history logic.
+function _atmClean(s) {
+    return String(s == null ? '' : s)
+        .replace(/[\uD800-\uDFFF]/g, '')
+        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+}
+function _atmEvidence(hits) {
+    if (!hits || !hits.count) {
+        return '[Memory Evidence]\nNo matching memory was retrieved. If the evidence does not contain the answer, say it is not recorded; never invent facts.';
+    }
+    const items = (hits.items || []).slice(0, 10);
+    const lines = items.map((x) => {
+        const bits = [];
+        if (x.time) bits.push(String(x.time).slice(0, 10));
+        if (x.place) bits.push('Place: ' + x.place);
+        let out = '- ' + (bits.join(' | ') || '(no date/place)') + '\n';
+        if (Array.isArray(x.people) && x.people.length) out += '  People: ' + x.people.join(', ') + '\n';
+        if (x.desc) out += '  Description: ' + x.desc + '\n';
+        if (x.objects) out += '  Elements: ' + x.objects + '\n';
+        return out;
+    }).join('\n');
+    const events = (hits.events || []).slice(0, 5).map((e) => '- ' + e.date + ' ' + e.place + ': ' + e.summary).join('\n');
+    return '[Memory Evidence]\n' + lines + (events ? 'Relevant events:\n' + events + '\n' : '') + 'Matched ' + hits.count + ' records. Use only these facts; do not invent names, places, dates, or events.';
+}
+async function thinkAtm(userText, who) {
+    loadDaily();
+    userText = _atmClean(userText);
+    if (overLimit()) {
+        const r = 'The daily limit has been reached.';
+        chatLog({ event: 'chat', who: String(who), dest: 'private', in: userText, out: r });
+        return r;
+    }
+    let hits = null;
+    try { hits = await shwSearch(userText, who); } catch (e) { log('[ATM retrieve failed] ' + e.message); }
+    const evidence = _atmEvidence(hits);
+    const sys = _atmClean(roleText().trim());
+    const user = _atmClean(evidence + '\n\nQuestion: ' + userText);
+    const m = activeModel();
+    const body = {
+        model: m.model, max_tokens: 2048, temperature: 0.3,
+        repetition_penalty: 1.15, top_p: 0.9,
+        thinking: { type: 'disabled' }, reasoning: false,
+        messages: [
+            { role: 'system', content: sys },
+            { role: 'user', content: user },
+        ],
+    };
+    if (m.provider === 'local') body.chat_template_kwargs = { enable_thinking: false };
+    const t0 = Date.now();
+    const r = await fetch(String(m.baseUrl).replace(/\/$/, '') + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + m.apiKey },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(120000),
+    });
+    if (!r.ok) {
+        const errText = await r.text();
+        throw new Error('ATM ' + r.status + ': ' + errText.slice(0, 200));
+    }
+    const j = await r.json();
+    const reply = String((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '')
+        .replace(/\[\[表情[:：][^\]]*\]\]/g, '').trim();
+    if (!reply) throw new Error('ATM empty reply');
+    recordUsage({ model: m.model, provider: m.provider, who, scene: 'chat', usage: j.usage || {}, latencyMs: Date.now() - t0, ok: true });
+    chatLog({ event: 'chat', who: String(who), dest: 'private', in: userText, out: reply, usage: j.usage || {} });
+    return reply;
+}
+
 async function think(userText, who) {
+    if (cfg.atmMode === true) return await thinkAtm(userText, who);
     log('[think] 开始处理: ' + userText.slice(0,30) + ' from: ' + who);
     loadDaily();
     // 过滤输入中的surrogate字符
