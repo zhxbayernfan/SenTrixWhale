@@ -966,6 +966,66 @@ function _atmEvidence(hits) {
     const events = (hits.events || []).slice(0, 5).map((e) => '- ' + e.date + ' ' + e.place + ': ' + e.summary).join('\n');
     return '[Memory Evidence]\n' + lines + (events ? 'Relevant events:\n' + events + '\n' : '') + 'Matched ' + hits.count + ' records. Use only these facts; do not invent names, places, dates, or events.';
 }
+async function _atmHydrate(items) {
+    await Promise.all((items || []).map(async (it) => {
+        if (!it || !it.id || it.desc) return;
+        try {
+            const mr = await fetch(cfg.shw.apiBase + '/api/v1/assets/' + encodeURIComponent(it.id) + '/memories', { signal: AbortSignal.timeout(8000) });
+            if (!mr.ok) return;
+            const mj = await mr.json();
+            const obs = (mj.items || []).find((o) => o.caption && String(o.caption).trim());
+            if (obs) it.desc = String(obs.caption).trim();
+        } catch (e) {}
+    }));
+    return items;
+}
+
+
+let _atmCapCache = null;
+function _atmCaptionMap() {
+    if (_atmCapCache) return _atmCapCache;
+    _atmCapCache = {};
+    try {
+        const cp = process.env.ATM_CAPTION_MAP || cfg.atmCaptionMap;
+        const rows = JSON.parse(fs.readFileSync(cp, 'utf8'));
+        for (const r of rows) {
+            const f = String(r.image_path || '').split('/').pop();
+            const stem = f.replace(/\.[^.]+$/, '');
+            if (stem) _atmCapCache[stem] = r;
+        }
+    } catch (e) { log('[ATM caption map] ' + e.message); }
+    return _atmCapCache;
+}
+
+async function atmSearch(query) {
+    if (!cfg.shw || !cfg.shw.enabled) return null;
+    const url = cfg.shw.apiBase + cfg.shw.retrievalEndpoint + '?q=' + encodeURIComponent(query) + '&top_k=20';
+    const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
+    if (!r.ok) throw new Error('SHW search ' + r.status);
+    const j = await r.json();
+    const items = (j.items || []).map((it) => {
+        const a = it.asset || {};
+        return { id: a.id, file: a.file_name, time: a.captured_at, place: a.place, scope: a.scope_id || '', desc: '', people: Array.isArray(a.people) ? a.people : [] };
+    }).filter((x) => x.id);
+    const caps = _atmCaptionMap();
+    for (const it of items) {
+        const stem = String(it.file || '').replace(/\.[^.]+$/, '');
+        const r = caps[stem];
+        if (!r) continue;
+        if (r.timestamp) it.time = r.timestamp;
+        if (r.location_name) it.place = r.location_name;
+        const parts = [];
+        if (r.caption) parts.push('Description: ' + r.caption);
+        if (r.short_caption) parts.push('Short: ' + r.short_caption);
+        if (r.tags) parts.push('Tags: ' + (Array.isArray(r.tags) ? r.tags.join(', ') : r.tags));
+        if (r.ocr_text) parts.push('OCR: ' + (Array.isArray(r.ocr_text) ? r.ocr_text.join(' ') : r.ocr_text));
+        if (parts.length) it.desc = parts.join('\n');
+    }
+    await _atmHydrate(items);
+    return { items, count: items.length, events: [] };
+}
+
+
 async function thinkAtm(userText, who) {
     loadDaily();
     userText = _atmClean(userText);
@@ -975,7 +1035,7 @@ async function thinkAtm(userText, who) {
         return r;
     }
     let hits = null;
-    try { hits = await shwSearch(userText, who); } catch (e) { log('[ATM retrieve failed] ' + e.message); }
+    try { hits = await atmSearch(userText); } catch (e) { log('[ATM retrieve failed] ' + e.message); }
     const evidence = _atmEvidence(hits);
     const sys = _atmClean(roleText().trim());
     const user = _atmClean(evidence + '\n\nQuestion: ' + userText);
