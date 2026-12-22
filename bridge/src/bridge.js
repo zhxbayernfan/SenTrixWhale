@@ -1007,7 +1007,7 @@ function _atmCaptionMap() {
 
 async function atmSearch(query) {
     if (!cfg.shw || !cfg.shw.enabled) return null;
-    const url = cfg.shw.apiBase + cfg.shw.retrievalEndpoint + '?q=' + encodeURIComponent(query) + '&top_k=20';
+    const url = cfg.shw.apiBase + cfg.shw.retrievalEndpoint + '?q=' + encodeURIComponent(query) + '&top_k=10';
     const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
     if (!r.ok) throw new Error('SHW search ' + r.status);
     const j = await r.json();
