@@ -955,6 +955,7 @@ function _atmEvidence(hits) {
     const items = (hits.items || []).slice(0, 10);
     const lines = items.map((x) => {
         const bits = [];
+        if (x.file) bits.push('ID: ' + String(x.file).replace(/\.[^.]+$/, ''));
         if (x.time) bits.push(String(x.time).slice(0, 10));
         if (x.place) bits.push('Place: ' + x.place);
         let out = '- ' + (bits.join(' | ') || '(no date/place)') + '\n';
