@@ -1064,6 +1064,21 @@ function _atmCaptionMap() {
     return _atmCapCache;
 }
 
+
+async function _atmHydrateMeta(items) {
+    await Promise.all((items || []).map(async (it) => {
+        if (!it || !it.id || it.place) return;
+        try {
+            const r = await fetch(cfg.shw.apiBase + '/api/v1/assets/' + encodeURIComponent(it.id), { signal: AbortSignal.timeout(8000) });
+            if (!r.ok) return;
+            const a = await r.json();
+            if (a.place) it.place = String(a.place);
+            if (!it.time && a.captured_at) it.time = a.captured_at;
+        } catch (e) {}
+    }));
+    return items;
+}
+
 async function atmSearch(query) {
     if (!cfg.shw || !cfg.shw.enabled) return null;
     const url = cfg.shw.apiBase + cfg.shw.retrievalEndpoint + '?q=' + encodeURIComponent(query) + '&top_k=10';
@@ -1088,6 +1103,7 @@ async function atmSearch(query) {
         if (r.ocr_text) parts.push('OCR: ' + (Array.isArray(r.ocr_text) ? r.ocr_text.join(' ') : r.ocr_text));
         if (parts.length) it.desc = parts.join('\n');
     }
+    await _atmHydrateMeta(items);
     await _atmHydrate(items);
     return { items, count: items.length, events: [] };
 }
