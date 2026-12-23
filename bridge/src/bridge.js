@@ -512,8 +512,8 @@ async function hydrateDescs(items) {
                 { signal: AbortSignal.timeout(8000) });
             if (!mr.ok) return;
             const mj = await mr.json();
-            const obs = (mj.items || []).find((o) => o.caption && String(o.caption).trim());
-            if (obs) it.desc = String(obs.caption).trim();
+            const obs = (mj.items || []).find((o) => (o.detail_caption || o.caption) && String(o.detail_caption || o.caption).trim());
+            if (obs) it.desc = String(obs.detail_caption || obs.caption).trim();
         } catch (e) { /* 单条失败不影响 */ }
     }));
     return items;
@@ -734,7 +734,7 @@ async function shwSearch(query, who) {
                     { signal: AbortSignal.timeout(8000) });
                 if (!mr.ok) return;
                 const mj = await mr.json();
-                const obs = (mj.items || []).find((o) => o.caption && String(o.caption).trim());
+                const obs = (mj.items || []).find((o) => (o.detail_caption || o.caption) && String(o.detail_caption || o.caption).trim());
                 if (obs) {
                     // VLM 把字认在 ocr_text 里，caption 常常只写"有发光的白色文字"（德国安联实测）。
                     const _ocrTxt = String(obs.ocr_text || '').trim();
@@ -875,8 +875,8 @@ async function shwSearch(query, who) {
                         { signal: AbortSignal.timeout(8000) });
                     if (!mr.ok) return;
                     const mj = await mr.json();
-                    const obs = (mj.items || []).find((o) => o.caption && String(o.caption).trim());
-                    if (obs) it.desc = String(obs.caption).trim();
+                    const obs = (mj.items || []).find((o) => (o.detail_caption || o.caption) && String(o.detail_caption || o.caption).trim());
+                    if (obs) it.desc = String(obs.detail_caption || obs.caption).trim();
                 } catch (e) { /* 单条失败不影响 */ }
             }));
             // 时间外候选也要按 query 实词挑，否则补进来的全是"2025年12月"语义最近的猫狗，
@@ -973,8 +973,8 @@ async function _atmHydrate(items) {
             const mr = await fetch(cfg.shw.apiBase + '/api/v1/assets/' + encodeURIComponent(it.id) + '/memories', { signal: AbortSignal.timeout(8000) });
             if (!mr.ok) return;
             const mj = await mr.json();
-            const obs = (mj.items || []).find((o) => o.caption && String(o.caption).trim());
-            if (obs) it.desc = String(obs.caption).trim();
+            const obs = (mj.items || []).find((o) => (o.detail_caption || o.caption) && String(o.detail_caption || o.caption).trim());
+            if (obs) it.desc = String(obs.detail_caption || obs.caption).trim();
         } catch (e) {}
     }));
     return items;
