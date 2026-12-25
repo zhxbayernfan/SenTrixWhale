@@ -952,7 +952,7 @@ function _atmEvidence(hits) {
     if (!hits || !hits.count) {
         return '[Memory Evidence]\nNo matching memory was retrieved. If the evidence does not contain the answer, say it is not recorded; never invent facts.';
     }
-    const items = (hits.items || []).slice(0, 10);
+    const items = (hits.items || []).slice(0, 20);
     const lines = items.map((x) => {
         const bits = [];
         if (x.file) bits.push('ID: ' + String(x.file).replace(/\.[^.]+$/, ''));
@@ -1013,16 +1013,50 @@ async function _atmHydrateMeta(items) {
     return items;
 }
 
-async function atmSearch(query) {
-    if (!cfg.shw || !cfg.shw.enabled) return null;
-    const url = cfg.shw.apiBase + cfg.shw.retrievalEndpoint + '?q=' + encodeURIComponent(query) + '&top_k=10';
+
+async function _atmSearchItems(q) {
+    const url = cfg.shw.apiBase + cfg.shw.retrievalEndpoint + '?q=' + encodeURIComponent(q) + '&top_k=10';
     const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
     if (!r.ok) throw new Error('SHW search ' + r.status);
     const j = await r.json();
-    const items = (j.items || []).map((it) => {
+    return (j.items || []).map((it) => {
         const a = it.asset || {};
         return { id: a.id, file: a.file_name, time: a.captured_at, place: a.place, scope: a.scope_id || '', desc: '', people: Array.isArray(a.people) ? a.people : [] };
     }).filter((x) => x.id);
+}
+function _atmQueryBigrams(q) {
+    const stop = new Set(('a an the and or but if then than that this those these it its is are was were be been being am do does did have has had i me my we our you your he she they them their his her of to in on at by for from with about into over under again further once here there when where why how what which who whom whose not no nor only own same so too very can could may might must shall should will would just now up down out off after before during through before after above below between each few more most other some such all both any per each two first second next last one want find look looking took take near photo photos image images bunch rows small clear became become which').split(/\s+/));
+    const words = String(q || '').toLowerCase().replace(/[^a-z0-9一-鿿]+/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !stop.has(w));
+    const out = [];
+    for (let i = 0; i < words.length - 1; i++) out.push(words[i] + ' ' + words[i + 1]);
+    return [...new Set(out)].slice(0, 32);
+}
+async function _atmFallbackSearch(q) {
+    const bigrams = _atmQueryBigrams(q);
+    if (!bigrams.length) return [];
+    const all = new Map();
+    for (const bg of bigrams) {
+        try {
+            const xs = await _atmSearchItems(bg);
+            for (const x of xs) {
+                const cur = all.get(x.id);
+                if (!cur) all.set(x.id, Object.assign({}, x, { _hits: 1 }));
+                else cur._hits = (cur._hits || 1) + 1;
+            }
+        } catch (e) {}
+    }
+    return [...all.values()].sort((a, b) => (b._hits || 0) - (a._hits || 0)).slice(0, 10);
+}
+
+async function atmSearch(query) {
+    if (!cfg.shw || !cfg.shw.enabled) return null;
+    let items = [];
+    try { items = await _atmSearchItems(query); }
+    catch (e) { log('[ATM retrieve primary failed] ' + e.message); }
+    if (!items.length) {
+        try { items = await _atmFallbackSearch(query); }
+        catch (e) { log('[ATM retrieve fallback failed] ' + e.message); }
+    }
     const caps = _atmCaptionMap();
     for (const it of items) {
         const stem = String(it.file || '').replace(/\.[^.]+$/, '');
