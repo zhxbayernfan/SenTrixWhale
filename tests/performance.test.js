@@ -1,4 +1,4 @@
-// tests/performance.test.js — SenTrixWhale 性能测试
+// tests/performance.test.js — RealTrixWhale 性能测试
 // 职责: 并发100检索延迟<500ms, 吞吐量测试
 // 运行: node performance.test.js
 
@@ -29,7 +29,7 @@ function httpGet(url) {
 }
 
 async function runTests() {
-    console.log('\n=== 🐳 SenTrixWhale 性能测试 ===\n');
+    console.log('\n=== 🐳 RealTrixWhale 性能测试 ===\n');
 
     // 1. 单请求基线延迟
     console.log('--- 单请求基线 ---');

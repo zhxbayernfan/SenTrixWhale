@@ -1,19 +1,19 @@
 [Unit]
-Description=SenTrixWhale Bridge
+Description=RealTrixWhale Bridge
 After=network.target
 
 [Service]
 Type=simple
 User=sscy
-WorkingDirectory=/home/sscy/lingbot-map/005SenTrixWhale
+WorkingDirectory=/home/sscy/lingbot-map/005RealTrixWhale
 ExecStart=/usr/bin/node bridge/src/bridge.js
 Restart=always
 RestartSec=10
-StandardOutput=append:/home/sscy/lingbot-map/005SenTrixWhale/state/bridge.log
-StandardError=append:/home/sscy/lingbot-map/005SenTrixWhale/state/bridge.log
+StandardOutput=append:/home/sscy/lingbot-map/005RealTrixWhale/state/bridge.log
+StandardError=append:/home/sscy/lingbot-map/005RealTrixWhale/state/bridge.log
 
 # 环境变量
-Environment="WHILE_HOME=/home/sscy/lingbot-map/005SenTrixWhale"
+Environment="WHILE_HOME=/home/sscy/lingbot-map/005RealTrixWhale"
 
 # 资源限制
 LimitNOFILE=65536
