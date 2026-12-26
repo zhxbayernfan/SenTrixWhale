@@ -14,8 +14,8 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const PY = process.env.STW_PYTHON || '/opt/anaconda3/bin/python3';
-const PHOTO_ROOT = process.env.STW_PHOTO_ROOT || path.join(__dirname, 'photos');
+const PY = process.env.RTW_PYTHON || '/opt/anaconda3/bin/python3';
+const PHOTO_ROOT = process.env.RTW_PHOTO_ROOT || path.join(__dirname, 'photos');
 
 const PY_EXIF = `
 import sys

@@ -1,4 +1,4 @@
-# monitoring/alert_rules.md — SenTrixWhale 告警规则
+# monitoring/alert_rules.md — RealTrixWhale 告警规则
 # 定义: 基于Prometheus指标的告警阈值, 适配企业微信/邮件通知
 
 ## 告警规则
@@ -38,7 +38,7 @@ send_wx() {
     curl -s "$WX_WEBHOOK" -H 'Content-Type: application/json' -d "{
         \"msgtype\": \"text\",
         \"text\": {
-            \"content\": \"🐳 SenTrixWhale告警: $1\"
+            \"content\": \"🐳 RealTrixWhale告警: $1\"
         }
     }"
 }
@@ -56,4 +56,4 @@ TO="zhxbayernfan3@qq.com"
 - 频率: 每天
 - 保留: 7天
 - 压缩: gzip
-- 触发: `sudo logrotate -f $SENTRIXWHALE_ROOT/monitoring/logrotate.conf`
+- 触发: `sudo logrotate -f $REALTRIXWHALE_ROOT/monitoring/logrotate.conf`
