@@ -1,5 +1,5 @@
 #!/bin/bash
-cd /home/sscy/lingbot-map/005SenTrixWhale
+cd /home/sscy/lingbot-map/005RealTrixWhale
 
 # 检查llama-server
 if ! pgrep -f "llama-server" > /dev/null; then

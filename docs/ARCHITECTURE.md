@@ -1,4 +1,4 @@
-# SenTrixWhale 架构设计 
+# RealTrixWhale 架构设计
 
 ## 系统全景
 ```
