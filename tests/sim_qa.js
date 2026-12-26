@@ -3,7 +3,7 @@
 // tests/sim_qa.js — 模拟 QA：不连 NapCat，也不把消息发到真人 QQ
 //
 // 两层隔离，缺一不可：
-//   1. STW_NO_CONNECT=1  bridge.js 启动时跳过整个 WS 连接，收不到真实消息；
+//   1. RTW_NO_CONNECT=1  bridge.js 启动时跳过整个 WS 连接，收不到真实消息；
 //   2. 拦 fetch           只拦 /send_private_msg 和 /send_group_msg，把消息存进
 //                         sent 数组并假装成功。SHW 检索、llama 推理照常走。
 //
@@ -19,7 +19,7 @@
 const path = require('path');
 
 process.env.WHALE_HOME = process.env.WHALE_HOME || path.join(__dirname, '..');
-process.env.STW_NO_CONNECT = '1';
+process.env.RTW_NO_CONNECT = '1';
 
 const sent = [];
 const realFetch = global.fetch;

@@ -520,8 +520,8 @@ function createDailyLoop(opts) {
 }
 
 function startDailyLoop(opts) {
-    if (process.env.STW_DREAM_DAILY_DISABLED === '1') {
-        (opts.log || (() => {}))('[Dreaming] STW_DREAM_DAILY_DISABLED=1，未启动');
+    if (process.env.RTW_DREAM_DAILY_DISABLED === '1') {
+        (opts.log || (() => {}))('[Dreaming] RTW_DREAM_DAILY_DISABLED=1，未启动');
         return null;
     }
     return createDailyLoop(opts).start();
