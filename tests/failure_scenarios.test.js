@@ -1,4 +1,4 @@
-// tests/failure_scenarios.test.js — SenTrixWhale 失败场景测试
+// tests/failure_scenarios.test.js — RealTrixWhale 失败场景测试
 // 职责: 验证SHW宕机/网络异常/超时等降级行为
 // 运行: node failure_scenarios.test.js
 
@@ -59,7 +59,7 @@ async function runTests() {
         }
     }
 
-    console.log('\n=== 🐳 SenTrixWhale 失败场景测试 ===\n');
+    console.log('\n=== 🐳 RealTrixWhale 失败场景测试 ===\n');
 
     // 1. SHW不可用时Demo应有降级响应
     await test('F-1: Demo服务在SHW不可用时仍返回页面', async () => {

@@ -1,4 +1,4 @@
-# SenTrixWhale OneBot Mac M4 部署指南
+# RealTrixWhale OneBot Mac M4 部署指南
 
 > 方案: Lagrange.OneBot (osx-arm64, SelfContained)
 > 来源: https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/

@@ -1,4 +1,4 @@
-// stickers_bridge.js - SenTrixWhale表情包注册表
+// stickers_bridge.js - RealTrixWhale表情包注册表
 const path = require('path');
 const ROOT = process.env.WHALE_HOME || path.join(__dirname, '..');
 const STICKER_DIR = path.join(ROOT, 'bridge', 'stickers');
@@ -161,8 +161,8 @@ const VIBES = [
 ];
 
 // 控制发不发的概率：不是每次情绪都配图，配多了就成了表情包轰炸
-const STICKER_RATE = Number(process.env.STW_STICKER_RATE ?? '0.35');
-const STICKER_OFF = process.env.STW_STICKER === '0';   // 测试时关掉，保证可复现
+const STICKER_RATE = Number(process.env.RTW_STICKER_RATE ?? '0.35');
+const STICKER_OFF = process.env.RTW_STICKER === '0';   // 测试时关掉，保证可复现
 
 function matchSticker(replyText, userInput) {
     if (STICKER_OFF) return null;

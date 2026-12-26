@@ -1,4 +1,4 @@
-# SenTrixWhale部署检查清单
+# RealTrixWhale部署检查清单
 
 ## 前置条件
 - [ ] Node.js >= 22
@@ -8,7 +8,7 @@
 - [ ] SSH密钥配置完成
 
 ## 部署步骤
-1. 克隆仓库：`git clone https://github.com/zhxbayernfan/SenTrixWhale.git`
+1. 克隆仓库：`git clone https://github.com/zhxbayernfan/RealTrixWhale.git`
 2. 安装依赖：`npm install`（如果需要）
 3. 配置config.json：填入QQ号、NapCat token等
 4. 启动llama-server：使用scripts/start_bridge.sh
