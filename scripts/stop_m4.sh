@@ -1,13 +1,13 @@
 #!/bin/bash
-# scripts/stop_m4.sh — SenTrixWhale Mac M4优雅停止(261103)
+# scripts/stop_m4.sh — RealTrixWhale Mac M4优雅停止(261103)
 
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$DIR/scripts/load_env.sh"
 
 set -e
-LOG_DIR="${SENTRIXWHALE_ROOT}/logs"
+LOG_DIR="${REALTRIXWHALE_ROOT}/logs"
 
-echo "🐳 SenTrixWhale M4 停止中..."
+echo "🐳 RealTrixWhale M4 停止中..."
 
 # 保存状态
 if [ -f "$DIR/bridge/state/daily.json" ]; then
@@ -16,7 +16,7 @@ if [ -f "$DIR/bridge/state/daily.json" ]; then
 fi
 
 # 停止Bridge
-BRIDGE_PID=$(pgrep -f "005SenTrixWhale/bridge" 2>/dev/null || true)
+BRIDGE_PID=$(pgrep -f "005RealTrixWhale/bridge" 2>/dev/null || true)
 if [ -n "$BRIDGE_PID" ]; then
     kill "$BRIDGE_PID" 2>/dev/null || true
     sleep 1
@@ -25,7 +25,7 @@ if [ -n "$BRIDGE_PID" ]; then
 fi
 
 # 停止Demo
-DEMO_PID=$(pgrep -f "005SenTrixWhale/demo" 2>/dev/null || true)
+DEMO_PID=$(pgrep -f "005RealTrixWhale/demo" 2>/dev/null || true)
 if [ -n "$DEMO_PID" ]; then
     kill "$DEMO_PID" 2>/dev/null || true
     echo "✅ Demo 已停止"
@@ -39,4 +39,4 @@ else
     pgrep -f "llama-server.*${LLAMA_PORT}" >/dev/null 2>/dev/null && echo "ℹ️  llama-server 保留运行"
 fi
 
-echo "🎉 SenTrixWhale M4 停止完成!"
+echo "🎉 RealTrixWhale M4 停止完成!"

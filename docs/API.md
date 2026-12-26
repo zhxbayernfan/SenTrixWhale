@@ -1,4 +1,4 @@
-# SenTrixWhale API文档
+# RealTrixWhale API文档
 
 ## SHW检索API
 
@@ -107,7 +107,7 @@ GET方式检索(参数同上, 通过URL传递)。
 Prometheus格式指标:
 
 ```
-# HELP whale_requests_total Total requests to SenTrixWhale
+# HELP whale_requests_total Total requests to RealTrixWhale
 # TYPE whale_requests_total counter
 whale_requests_total 1234
 

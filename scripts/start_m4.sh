@@ -1,5 +1,5 @@
 #!/bin/bash
-# scripts/start_m4.sh — SenTrixWhale Mac M4一键启动(261103)
+# scripts/start_m4.sh — RealTrixWhale Mac M4一键启动(261103)
 # 目标机器: 0.37 (MacMini-zhx, Apple Silicon M4)
 # 路径配置: .env.deploy (复制 .env.deploy.example 并修改)
 
@@ -7,10 +7,10 @@ DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$DIR/scripts/load_env.sh"
 
 set -e
-LOG_DIR="${SENTRIXWHALE_ROOT}/logs"
+LOG_DIR="${REALTRIXWHALE_ROOT}/logs"
 mkdir -p "$LOG_DIR"
 
-echo "🐳 SenTrixWhale M4 启动中..."
+echo "🐳 RealTrixWhale M4 启动中..."
 
 # 1. llama-server(Metal)
 if pgrep -f "llama-server.*${LLAMA_PORT}" >/dev/null; then
@@ -53,12 +53,12 @@ else
 fi
 
 # 4. Bridge
-if pgrep -f "005SenTrixWhale/bridge" >/dev/null; then
+if pgrep -f "005RealTrixWhale/bridge" >/dev/null; then
     echo "✅ Bridge 运行中"
 else
     echo "🔄 启动 Bridge..."
-    cd "${SENTRIXWHALE_ROOT}/bridge"
-    WHALE_HOME="${SENTRIXWHALE_ROOT}/bridge" nohup node src/bridge.js >> "$LOG_DIR/bridge.log" 2>&1 &
+    cd "${REALTRIXWHALE_ROOT}/bridge"
+    WHALE_HOME="${REALTRIXWHALE_ROOT}/bridge" nohup node src/bridge.js >> "$LOG_DIR/bridge.log" 2>&1 &
     sleep 2
 fi
 
@@ -69,6 +69,6 @@ echo -n "llama (${LLAMA_PORT}):    "; curl -s "http://127.0.0.1:${LLAMA_PORT}/he
 echo -n "SHW (${SHW_API_PORT}):    "; curl -s "${SHW_API_URL}/api/health" >/dev/null 2>&1 && echo "✅" || echo "❌"
 echo -n "NapCat (${NAPCAT_PORT_WS}):"; curl -s "http://127.0.0.1:${NAPCAT_PORT_WS}/" >/dev/null 2>&1 && echo "✅" || echo "❌"
 echo ""
-echo "🎉 SenTrixWhale M4 启动完成!"
+echo "🎉 RealTrixWhale M4 启动完成!"
 echo "   演示地址: http://192.168.0.37:${DEMO_PORT}"
 echo "   日志目录: $LOG_DIR"

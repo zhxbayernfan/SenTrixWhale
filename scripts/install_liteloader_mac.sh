@@ -10,7 +10,7 @@
 set -euo pipefail
 
 DMG="${1:?用法: $0 <QQ.dmg>}"
-LITELOADER_DIR="/Users/rm002/SenTrixWhale/tools/LiteLoaderQQNT"
+LITELOADER_DIR="/Users/rm002/RealTrixWhale/tools/LiteLoaderQQNT"
 PROFILE="$HOME/.liteloaderqqnt"
 
 echo "=== 1. 卸载旧 QQ ==="
