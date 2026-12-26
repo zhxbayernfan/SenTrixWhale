@@ -1,4 +1,4 @@
-// storage/cache_manager.js — 本地缓存管理(SenTrixWhale工程鲸)
+// storage/cache_manager.js — 本地缓存管理(RealTrixWhale工程鲸)
 // 职责: 快照管理/清理策略/磁盘监控, 与SHW索引保持同步
 
 const fs = require('fs');

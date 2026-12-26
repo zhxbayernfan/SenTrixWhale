@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// STW Dreaming：从 chatlog/feed 里归纳「关于主人」的长期画像。
+// RTW Dreaming：从 chatlog/feed 里归纳「关于主人」的长期画像。
 // 用法:
 //   node scripts/dreaming/run.js --feed <jsonl> [--model deepseek] [--auditModel deepseek]
 //        [--who 5363] [--days N] [--maxChars 1500] [--out <dir>] [--skip-qa] [--no-audit]

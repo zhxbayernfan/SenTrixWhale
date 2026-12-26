@@ -1,4 +1,4 @@
-# SenTrixWhale SHW 2.0 Mac M4 部署指南
+# RealTrixWhale SHW 2.0 Mac M4 部署指南
 
 > 目标机器: Mac Mini M4 (ARM64, macOS 12+)
 > 参考: SHW 2.0 官方 mac-mini-legacy runbook

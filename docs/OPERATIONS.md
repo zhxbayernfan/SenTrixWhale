@@ -1,4 +1,4 @@
-# SenTrixWhale 运维手册
+# RealTrixWhale 运维手册
 
 ## 日常巡检
 
@@ -69,7 +69,7 @@ docker logs napcat3 --tail 50
 ### 3. Bridge进程崩溃
 ```bash
 # 查看Bridge状态
-pgrep -f "005SenTrixWhale/bridge"
+pgrep -f "005RealTrixWhale/bridge"
 
 # 查看最后日志
 tail -50 logs/bridge.log
@@ -85,7 +85,7 @@ sudo journalctl -u senTrixWhale --since "1 hour ago"
 ### 4. Demo服务无响应
 ```bash
 # 检查Demo进程
-pgrep -f "005SenTrixWhale/demo"
+pgrep -f "005RealTrixWhale/demo"
 
 # 查看端口
 netstat -tlnp | grep 7738
@@ -181,7 +181,7 @@ cp bridge/state/daily.json.bak.* bridge/state/daily.json
 bash scripts/stop.sh
 
 # 2. 更新代码
-cd $SENTRIXWHALE_ROOT
+cd $REALTRIXWHALE_ROOT
 git pull
 
 # 3. 重新部署
