@@ -6,7 +6,7 @@ const localIndex = require('../../media/local_index');   // [计数] 本地索�
 const { resolve: resolveAlbum, cityFromGps } = require('../../media/album_resolver');
 const { ask: geoAsk } = require('../../media/geo_lookup');
 const { parseExif } = require('../../media/exif_parser'); // [存图] 一句话→相册路径+时间
-// SenTrixWhale bridge v0.1 — 工程鲸桥接(零依赖, Node>=22)
+// RealTrixWhale bridge v0.1 — 工程鲸桥接(零依赖, Node>=22)
 // 定位: SHW记忆助手的QQ交互前端 — 对话即记忆输入, 检索即回答, 质检即信任.
 //
 // 四层: 协议端(QQ/OneBot) -> bridge(本文件) -> 模型(本地4B/9B 或 DS) + SHW检索API(记忆)
@@ -62,14 +62,14 @@ const path = require('path');
 // ---------- 路径: 全部相对WHALE_HOME(跨平台口子) ----------
 const ROOT = process.env.WHALE_HOME || path.join(__dirname, '..', '..');
 const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
-// [QA 沙箱] STW_SHW_BASE 把 SHW 地址指到副本实例（QA 不动生产库）
-if (process.env.STW_SHW_BASE) cfg.shw = Object.assign({}, cfg.shw, { apiBase: process.env.STW_SHW_BASE });
+// [QA 沙箱] RTW_SHW_BASE 把 SHW 地址指到副本实例（QA 不动生产库）
+if (process.env.RTW_SHW_BASE) cfg.shw = Object.assign({}, cfg.shw, { apiBase: process.env.RTW_SHW_BASE });
 const LOG = path.join(ROOT, 'state', 'bridge.log');
 fs.mkdirSync(path.join(ROOT, 'state'), { recursive: true });
 
 // ---------- 照片→人物 人工标注（data/people_map.json） ----------
 // SHW 的 people_json 没有写入口、也不参与检索（corrections.py 的白名单不含它），
-// 所以"这张照片里是谁"由 STW 侧维护，检索命中时注入证据。
+// 所以"这张照片里是谁"由 RTW 侧维护，检索命中时注入证据。
 // 表很小（十几条），按 mtime 热加载，改完不用重启。
 const PEOPLE_MAP = path.join(ROOT, 'data', 'people_map.json');
 let peopleMap = {};
@@ -890,7 +890,7 @@ async function shwSearch(query, who) {
 // ---------- 角色卡加载 ----------
 const roleText = () => {
     try { return fs.readFileSync(path.join(ROOT, cfg.paths.roleCard), 'utf8'); }
-    catch { return '你是SenTrixWhale,一条有记忆的鲸鱼。'; }
+    catch { return '你是RealTrixWhale,一条有记忆的鲸鱼。'; }
 };
 
 // ---------- 对话骨架: DS API ----------
@@ -1643,7 +1643,7 @@ function connect() {
     };
     // [胡闹分支·群窗口] 每群每 5 分钟只说一句：攒这 5 分钟收到的最近 2 条，到点合成一条回。
     // 窗口内没消息就不发；有时间隔感，但不至于太吵。
-    const GROUP_WINDOW_MS = Number(process.env.STW_GROUP_WINDOW_MS || 5 * 60 * 1000);
+    const GROUP_WINDOW_MS = Number(process.env.RTW_GROUP_WINDOW_MS || 5 * 60 * 1000);
     const GROUP_KEEP = 2;
     const _groupBuf = new Map();   // groupId -> { msgs: [{who,text,imgs}], timer }
     function queueGroupMsg(dest, who, text, imgs, stickers) {
@@ -1810,7 +1810,7 @@ print(json.dumps(out))
 function readExif(filePath) {
     try {
         const out = require('child_process').execFileSync(
-            process.env.STW_PYTHON || '/opt/anaconda3/bin/python3',
+            process.env.RTW_PYTHON || '/opt/anaconda3/bin/python3',
             ['-c', EXIF_PY, filePath],
             { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] },
         );
@@ -2490,8 +2490,8 @@ async function replyTo(dest, text, userInput, opts) {
 }
 
 // ---------- 启动 ----------
-if (!process.env.STW_NO_CONNECT) {
-    log("[启动] SenTrixWhale bridge pid=" + process.pid + " | 模型=本地(无API费用) | SHW检索=启用");
+if (!process.env.RTW_NO_CONNECT) {
+    log("[启动] RealTrixWhale bridge pid=" + process.pid + " | 模型=本地(无API费用) | SHW检索=启用");
     fetchSHWStats();
     // [单实例] 两个 bridge 同时连桥，同一条消息会被回两次（1201 实测：手动起一个、
     // launchd 再起一个，同一条"你好"回了两遍）。用 pid 文件占位，已有活实例就退出。
@@ -2522,7 +2522,7 @@ if (!process.env.STW_NO_CONNECT) {
     });
     connect();
 } else {
-    log("[测试] STW_NO_CONNECT=1, 跳过 WS 连接");
+    log("[测试] RTW_NO_CONNECT=1, 跳过 WS 连接");
 }
 // [测试用] 导出以便无 QQ 环境跑通链路
 module.exports = {

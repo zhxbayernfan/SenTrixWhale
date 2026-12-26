@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// monitoring/metrics.js — SenTrixWhale Prometheus指标采集
+// monitoring/metrics.js — RealTrixWhale Prometheus指标采集
 // 职责: 采集请求数/延迟/错误率, 以Prometheus格式暴露在9090端口
 // 用法: node metrics.js (启动指标服务 http://224:9090/metrics)
 
@@ -8,7 +8,7 @@ const { execSync } = require('child_process');
 
 // 指标存储
 const metrics = {
-    whale_requests_total: { type: 'counter', help: 'Total requests to SenTrixWhale', labels: {}, value: 0 },
+    whale_requests_total: { type: 'counter', help: 'Total requests to RealTrixWhale', labels: {}, value: 0 },
     whale_request_duration_seconds: { type: 'histogram', help: 'Request latency in seconds', buckets: [0.1, 0.25, 0.5, 1, 2.5, 5], samples: [] },
     whale_errors_total: { type: 'counter', help: 'Total errors', labels: {}, value: 0 },
     whale_active_connections: { type: 'gauge', help: 'Active connections', value: 0 },
@@ -73,7 +73,7 @@ setInterval(() => {
 
     // Bridge
     try {
-        execSync('pgrep -f "005SenTrixWhale/bridge" 2>/dev/null', { timeout: 2000 });
+        execSync('pgrep -f "005RealTrixWhale/bridge" 2>/dev/null', { timeout: 2000 });
         metrics.whale_bridge_up.value = 1;
     } catch { metrics.whale_bridge_up.value = 0; }
 }, 30000);
@@ -114,7 +114,7 @@ const server = http.createServer((req, res) => {
 
 const PORT = 9090;
 server.listen(PORT, '0.0.0.0', () => {
-    console.log(`📊 SenTrixWhale metrics server running on http://0.0.0.0:${PORT}/metrics`);
+    console.log(`📊 RealTrixWhale metrics server running on http://0.0.0.0:${PORT}/metrics`);
 });
 
 // 优雅退出

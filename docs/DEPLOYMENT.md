@@ -1,4 +1,4 @@
-# SenTrixWhale 部署指南
+# RealTrixWhale 部署指南
 
 > 从零到跑通, 预计15分钟
 
@@ -14,7 +14,7 @@
 
 ```bash
 # 1. 确认代码位置
-cd $SENTRIXWHALE_ROOT
+cd $REALTRIXWHALE_ROOT
 
 # 2. 检查依赖
 node -v        # 应 >= 22
@@ -28,11 +28,11 @@ curl http://127.0.0.1:9598/api/health
 ## 二、NapCat3配置
 
 ```bash
-# NapCat3以Docker方式运行(已在005SenTrixWhale/napcat3/配置好)
+# NapCat3以Docker方式运行(已在005RealTrixWhale/napcat3/配置好)
 # 启动NapCat容器(首次)
 docker run -d --name napcat3 \
-  -v $SENTRIXWHALE_ROOT/napcat3/QQ:/app/QQ \
-  -v $SENTRIXWHALE_ROOT/napcat3/config:/app/config \
+  -v $REALTRIXWHALE_ROOT/napcat3/QQ:/app/QQ \
+  -v $REALTRIXWHALE_ROOT/napcat3/config:/app/config \
   -p 3001:3001 \
   napcat/napcat:latest
 
@@ -47,13 +47,13 @@ curl http://127.0.0.1:3001/
 ## 三、一键启动
 
 ```bash
-cd $SENTRIXWHALE_ROOT
+cd $REALTRIXWHALE_ROOT
 bash scripts/start.sh
 ```
 
 输出应类似:
 ```
-🐳 SenTrixWhale 启动中...
+🐳 RealTrixWhale 启动中...
 ✅ Node.js 22
 ✅ SHW 2.0 API (9598) 运行中
 ✅ NapCat3 运行中
@@ -64,9 +64,9 @@ NapCat WS: ✅
 SHW API:   ✅
 Demo:      ✅
 
-🎉 SenTrixWhale 启动完成!
+🎉 RealTrixWhale 启动完成!
    演示地址: http://192.168.0.224:7738
-   日志目录: $SENTRIXWHALE_ROOT/logs
+   日志目录: $REALTRIXWHALE_ROOT/logs
 ```
 
 ## 四、验证

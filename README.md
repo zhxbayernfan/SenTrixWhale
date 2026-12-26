@@ -1,4 +1,4 @@
-# SenTrixWhale
+# RealTrixWhale（锐维）
 
 给家庭记忆助手装上QQ对话入口的工程。记忆库在用户本地,对话过QQ,模型可切换。
 

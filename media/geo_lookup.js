@@ -1,4 +1,4 @@
-// media/geo_lookup.js — STW 内置地理库的查询接口
+// media/geo_lookup.js — RTW 内置地理库的查询接口
 //
 // 数据:
 //   data/geo/cn.json    35 省 / 348 地级市 / 2869 区县（从 PyGeoCN 的天地图边界提取，只留名字）

@@ -1,5 +1,5 @@
 #!/bin/bash
-# monitoring/healthcheck.sh — SenTrixWhale 健康检查
+# monitoring/healthcheck.sh — RealTrixWhale 健康检查
 # 用法: ./healthcheck.sh
 # 输出: JSON格式健康状态
 

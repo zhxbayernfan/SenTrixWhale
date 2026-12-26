@@ -1,4 +1,4 @@
-// tests/e2e.test.js — SenTrixWhale 端到端测试
+// tests/e2e.test.js — RealTrixWhale 端到端测试
 // 职责: 发照片→检索→验证完整链路
 // 运行: node e2e.test.js
 
@@ -56,7 +56,7 @@ async function runTests() {
         }
     }
 
-    console.log('\n=== 🐳 SenTrixWhale 端到端测试 ===\n');
+    console.log('\n=== 🐳 RealTrixWhale 端到端测试 ===\n');
 
     // 1. SHW检索基本功能
     await test('E2E-1: SHW检索返回有效结果', async () => {
